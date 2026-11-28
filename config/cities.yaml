@@ -1,0 +1,29 @@
+# LandWatch AI — Multi-City Study Area Configuration
+# New cities can be added here without modifying application code.
+
+default_city: lahore_district
+
+cities:
+  lahore_district:
+    id: lahore_district
+    name: Lahore District
+    province_or_state: Punjab
+    country: Pakistan
+    admin_level: ADM2
+    boundary_path: data/boundaries/lahore_district.geojson
+    metadata_path: data/boundaries/lahore_district.metadata.json
+    storage_crs: EPSG:4326
+    area_crs: EPSG:32643  # WGS 84 / UTM zone 43N (appropriate for Lahore ~74.3E)
+    center: [31.5204, 74.3587]
+    default_zoom: 11
+    seasonal_window:
+      start_month_day: "10-01"
+      end_month_day: "11-30"
+      description: "Post-monsoon / autumn clear-sky window (Oct 1 - Nov 30)"
+    target_years: [2018, 2020, 2023, 2025, 2026]
+    classes:
+      0: Built-up
+      1: Agricultural land
+      2: Vegetation
+      3: Bare land
+      4: Water

@@ -1,0 +1,40 @@
+{
+  "study_area": "Lahore District",
+  "admin_level": "ADM2",
+  "country_iso": "PAK",
+  "source": "geoBoundaries (gbOpen)",
+  "api_url": "https://www.geoboundaries.org/api/current/gbOpen/PAK/ADM2/",
+  "download_url": "https://www.geoboundaries.org/data/snapshots/1c423398df24ddf6e730b116567d2181c9782778d0459c3f3b76ca2f9f12b6bc/gbOpen/PAK/ADM2/geoBoundaries-PAK-ADM2.geojson",
+  "boundary_id": "PAK-ADM2-23200576",
+  "boundary_source": "Wikipedia",
+  "boundary_source_url": "https://commons.wikimedia.org/wiki/File:Districts_and_tehsils_of_Pakistan.png",
+  "license": "Public Domain",
+  "license_detail": "",
+  "retrieved_at_utc": "2026-11-27T13:25:04.483013+00:00",
+  "stored_crs": "EPSG:4326",
+  "area_crs": "EPSG:32643",
+  "validation": {
+    "is_valid": true,
+    "feature_count": 1,
+    "crs": "EPSG:4326",
+    "geodesic_area_km2": 1675.57,
+    "projected_area_km2": 1674.4013,
+    "bounds_wgs84": [
+      73.99364992810177,
+      31.231143577114437,
+      74.6050851088907,
+      31.68883850479324
+    ],
+    "centroid_lat_lon": [
+      31.433652,
+      74.336861
+    ],
+    "geometry_types": [
+      "Polygon"
+    ],
+    "was_repaired": false,
+    "warnings": [],
+    "errors": []
+  },
+  "notes": "Verified as Lahore District (ADM2, ~1,772 km2) rather than Lahore Division (ADM1, ~16,104 km2)."
+}

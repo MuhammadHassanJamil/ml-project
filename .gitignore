@@ -1,0 +1,36 @@
+# Python environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Secrets & local databases
+.env
+*.db
+*.sqlite
+*.sqlite3
+
+# Frontend dependencies & build outputs
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+
+# Large geospatial rasters, training patches, checkpoints, and generated PDFs
+data/satellite/*.tif
+data/satellite/*.tiff
+data/processed/*.tif
+data/processed/*.tiff
+data/processed/*.png
+data/training/
+ml/checkpoints/
+reports/*.pdf
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

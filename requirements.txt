@@ -1,0 +1,42 @@
+# Core Web & API
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+pydantic-settings>=2.6.0
+python-multipart>=0.0.12
+python-dotenv>=1.0.1
+PyYAML>=6.0.2
+httpx>=0.27.2
+requests>=2.32.3
+
+# Database & Spatial ORM
+sqlalchemy>=2.0.35
+geoalchemy2>=0.15.2
+psycopg2-binary>=2.9.9
+
+# Geospatial Processing
+rasterio>=1.4.1
+geopandas>=1.0.1
+shapely>=2.0.6
+pyproj>=3.7.0
+
+# Machine Learning & Vision Transformer
+numpy>=1.26.4,<2.3.0
+scipy>=1.14.1
+pandas>=2.2.3
+scikit-learn>=1.5.2
+torch>=2.4.0
+transformers>=4.46.0
+datasets>=3.0.0
+safetensors>=0.4.5
+Pillow>=10.4.0
+
+# Satellite Data Acquisition (optional credentials required at runtime)
+earthengine-api>=1.1.0
+
+# Reporting & Visualization
+reportlab>=4.2.5
+matplotlib>=3.9.2
+
+# Testing
+pytest>=8.3.3
