@@ -61,7 +61,12 @@ def render_categorical_raster_png(
 
     out = Path(output_png)
     out.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(rgba, mode="RGBA").save(out)
+    img = Image.fromarray(rgba, mode="RGBA")
+    max_dim = 1200
+    if max(w, h) > max_dim:
+        scale = max_dim / float(max(w, h))
+        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))), Image.Resampling.NEAREST)
+    img.save(out, optimize=True)
 
     return {
         "png_path": str(out),

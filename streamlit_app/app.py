@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import base64
-import io
 import os
 from typing import Any, Optional
 
 import folium
-import numpy as np
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import requests
 import streamlit as st
-from PIL import Image
 from streamlit_folium import st_folium
 
 st.set_page_config(
@@ -58,32 +55,26 @@ if "last_clicked" not in st.session_state:
     st.session_state.last_clicked = None
 
 
-def api_get(path: str, timeout: int = 30) -> Any:
-    url = f"{st.session_state.backend_url}{path}"
-    r = requests.get(url, timeout=timeout)
+@st.cache_data(ttl=60, show_spinner=False)
+def cached_get(base_url: str, path: str, data_version: str) -> Any:
+    r = requests.get(f"{base_url}{path}", timeout=25)
+    r.raise_for_status()
+    return r.json()
+
+
+def api_get(path: str, data_version: str = "0", timeout: int = 25) -> Any:
+    if data_version != "uncached":
+        return cached_get(st.session_state.backend_url, path, data_version)
+    r = requests.get(f"{st.session_state.backend_url}{path}", timeout=timeout)
     r.raise_for_status()
     return r.json()
 
 
 def api_post(path: str, json_body: Optional[dict[str, Any]] = None, timeout: int = 120) -> Any:
-    url = f"{st.session_state.backend_url}{path}"
-    r = requests.post(url, json=json_body, timeout=timeout)
+    r = requests.post(f"{st.session_state.backend_url}{path}", json=json_body, timeout=timeout)
     r.raise_for_status()
+    cached_get.clear()
     return r.json()
-
-
-def fetch_overlay_pil(image_url: str) -> Optional[Image.Image]:
-    try:
-        full_url = (
-            image_url
-            if image_url.startswith("http")
-            else f"{st.session_state.backend_url}{image_url}"
-        )
-        r = requests.get(full_url, timeout=25)
-        r.raise_for_status()
-        return Image.open(io.BytesIO(r.content)).convert("RGBA")
-    except Exception:
-        return None
 
 
 # ---------------- Sidebar ----------------
@@ -91,14 +82,19 @@ with st.sidebar:
     st.markdown("## 🛰️ LandWatch AI")
     st.caption("Geospatial Intelligence • Sentinel-2 + ViT From Scratch")
 
-    new_url = st.text_input(
-        "Backend API URL (Colab or Local)",
-        value=st.session_state.backend_url,
-        help="Paste your Google Colab Cloudflare/ngrok URL (e.g. https://xxxx.trycloudflare.com) or http://127.0.0.1:8000",
-    ).strip().rstrip("/")
+    new_url = (
+        st.text_input(
+            "Backend API URL (Colab or Local)",
+            value=st.session_state.backend_url,
+            help="Paste your Google Colab Cloudflare URL (e.g. https://xxxx.trycloudflare.com)",
+        )
+        .strip()
+        .rstrip("/")
+    )
     if new_url and new_url != st.session_state.backend_url:
         st.session_state.backend_url = new_url
         st.session_state.last_data_version = None
+        cached_get.clear()
         st.rerun()
 
     city_id = st.text_input("Study Area ID", value="lahore_district")
@@ -115,10 +111,10 @@ with st.sidebar:
             except Exception as exc:
                 st.error(f"Sync failed: {exc}")
 
-    # Live backend health & pipeline watcher
     try:
-        status = api_get(f"/api/system/pipeline-status?study_area_id={city_id}", timeout=8)
-        st.success(f"Backend Connected • v`{status['data_version']}`")
+        status = api_get(f"/api/system/pipeline-status?study_area_id={city_id}", data_version="uncached", timeout=10)
+        data_ver = str(status["data_version"])
+        st.success(f"Backend Connected • v`{data_ver}`")
         st.caption(
             f"Satellites: {status['satellite_count']} | "
             f"Classified: {status['classification_count']} | "
@@ -126,42 +122,37 @@ with st.sidebar:
             f"Reports: {status['report_count']}"
         )
         if st.session_state.last_data_version is None:
-            st.session_state.last_data_version = status["data_version"]
+            st.session_state.last_data_version = data_ver
     except Exception as exc:
         st.error("Backend unreachable")
         st.caption(str(exc))
         st.stop()
 
-
-@st.fragment(run_every=8 if auto_poll else None)
-def _watch_backend_pipeline() -> None:
-    if not auto_poll:
-        return
-    try:
-        pstat = api_get(f"/api/system/pipeline-status?study_area_id={city_id}", timeout=6)
-        ver = pstat.get("data_version")
-        if st.session_state.last_data_version and ver != st.session_state.last_data_version:
-            st.session_state.last_data_version = ver
-            st.rerun()
-    except Exception:
-        pass
-
-
-_watch_backend_pipeline()
+    page = st.radio(
+        "Navigation",
+        [
+            "Overview",
+            "Map Explorer",
+            "Urban Expansion",
+            "Historical Comparison",
+            "Model Performance",
+            "Reports",
+            "Backend Pipeline",
+        ],
+    )
 
 
-# ---------------- Fetch Live Data ----------------
-areas = api_get("/api/study-areas")
-current_area = next((a for a in areas if a["id"] == city_id), None)
-years_info = api_get(f"/api/satellite/years?study_area_id={city_id}")
-changes = api_get(f"/api/change-detection?study_area_id={city_id}")
-model_perf = api_get("/api/models/performance")
-reports = api_get(f"/api/reports?study_area_id={city_id}")
-sat_meta = api_get(f"/api/satellite/metadata?study_area_id={city_id}")
+# ---------------- Fetch Core Metadata (Cached by data_ver) ----------------
 try:
-    boundary_gj = api_get(f"/api/study-areas/{city_id}/boundary")
-except Exception:
-    boundary_gj = None
+    with st.spinner("Loading LandWatch AI workspace..."):
+        areas = api_get("/api/study-areas", data_ver)
+        current_area = next((a for a in areas if a["id"] == city_id), None)
+        years_info = api_get(f"/api/satellite/years?study_area_id={city_id}", data_ver)
+        changes = api_get(f"/api/change-detection?study_area_id={city_id}", data_ver)
+        model_perf = api_get("/api/models/performance", data_ver)
+except Exception as exc:
+    st.error(f"Error fetching data from backend ({st.session_state.backend_url}): {exc}")
+    st.stop()
 
 latest_change = changes[0] if changes else None
 latest_model = model_perf[0] if model_perf else None
@@ -170,20 +161,9 @@ classified_years = years_info.get("available_classified_years", [])
 st.title(f"{current_area['name'] if current_area else city_id} — Urban Expansion Monitor")
 st.caption("Sentinel-2 Level-2A Surface Reflectance • Vision Transformer Trained From Scratch")
 
-tabs = st.tabs(
-    [
-        "Overview",
-        "Map Explorer",
-        "Urban Expansion",
-        "Historical Comparison",
-        "Model Performance",
-        "Reports",
-        "Backend Pipeline",
-    ]
-)
 
-# ================= TAB 1: OVERVIEW =================
-with tabs[0]:
+# ================= PAGE: OVERVIEW =================
+if page == "Overview":
     c1, c2, c3, c4 = st.columns(4)
     c1.metric(
         "Total Monitored Area",
@@ -242,11 +222,16 @@ with tabs[0]:
             fig2.update_layout(paper_bgcolor="#0B1222", plot_bgcolor="#0B1222")
             st.plotly_chart(fig2, use_container_width=True)
     else:
-        st.info("No change-detection runs synced yet. Trigger classification & change detection in Backend Pipeline.")
+        st.info("No change-detection runs synced yet. Go to Historical Comparison or Backend Pipeline to run one.")
 
 
-# ================= TAB 2: MAP EXPLORER =================
-with tabs[1]:
+# ================= PAGE: MAP EXPLORER =================
+elif page == "Map Explorer":
+    try:
+        boundary_gj = api_get(f"/api/study-areas/{city_id}/boundary", data_ver)
+    except Exception:
+        boundary_gj = None
+
     ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([2, 2, 2, 2])
     with ctrl1:
         sel_year = st.selectbox(
@@ -299,15 +284,13 @@ with tabs[1]:
             ).add_to(m)
 
         try:
-            ov = api_get(f"/api/layers/landcover/{target_year}?study_area_id={city_id}", timeout=10)
-            pil_img = fetch_overlay_pil(ov["image_url"])
-            if pil_img is not None:
-                folium.raster_layers.ImageOverlay(
-                    image=np.array(pil_img),
-                    bounds=ov["bounds"],
-                    opacity=opacity,
-                    name=f"Land-Cover {target_year}",
-                ).add_to(m)
+            ov = api_get(f"/api/layers/landcover/{target_year}?study_area_id={city_id}", data_ver)
+            folium.raster_layers.ImageOverlay(
+                image=f"{st.session_state.backend_url}{ov['image_url']}?v={data_ver}",
+                bounds=ov["bounds"],
+                opacity=opacity,
+                name=f"Land-Cover {target_year}",
+            ).add_to(m)
         except Exception:
             pass
 
@@ -315,16 +298,14 @@ with tabs[1]:
             try:
                 cov = api_get(
                     f"/api/layers/change/{latest_change['year_t1']}/{latest_change['year_t2']}?study_area_id={city_id}",
-                    timeout=10,
+                    data_ver,
                 )
-                pil_c = fetch_overlay_pil(cov["image_url"])
-                if pil_c is not None:
-                    folium.raster_layers.ImageOverlay(
-                        image=np.array(pil_c),
-                        bounds=cov["bounds"],
-                        opacity=0.85,
-                        name="Change Layer",
-                    ).add_to(m)
+                folium.raster_layers.ImageOverlay(
+                    image=f"{st.session_state.backend_url}{cov['image_url']}?v={data_ver}",
+                    bounds=cov["bounds"],
+                    opacity=0.85,
+                    name="Change Layer",
+                ).add_to(m)
             except Exception:
                 pass
 
@@ -363,12 +344,16 @@ with tabs[1]:
         m_col1, m_col2 = st.columns(2)
         with m_col1:
             st.caption(f"Baseline Year: {compare_year}")
-            st_folium(_build_map(compare_year), height=500, use_container_width=True, key="map_cmp")
+            st_folium(_build_map(compare_year), height=500, use_container_width=True, key="map_cmp", returned_objects=[])
         with m_col2:
             st.caption(f"Primary Year: {sel_year}")
-            map_out = st_folium(_build_map(sel_year), height=500, use_container_width=True, key="map_pri")
+            map_out = st_folium(
+                _build_map(sel_year), height=500, use_container_width=True, key="map_pri", returned_objects=["last_clicked"]
+            )
     else:
-        map_out = st_folium(_build_map(sel_year), height=540, use_container_width=True, key="map_single")
+        map_out = st_folium(
+            _build_map(sel_year), height=540, use_container_width=True, key="map_single", returned_objects=["last_clicked"]
+        )
 
     if map_out and map_out.get("last_clicked"):
         pt = (map_out["last_clicked"]["lat"], map_out["last_clicked"]["lng"])
@@ -383,6 +368,7 @@ with tabs[1]:
                 cmp_q = f"&compare_year={compare_year}" if compare_year else ""
                 insp = api_get(
                     f"/api/layers/inspect?study_area_id={city_id}&lat={clat}&lon={clon}&year={sel_year}{cmp_q}",
+                    data_version="uncached",
                     timeout=65,
                 )
                 items = [x for x in [insp.get("primary"), insp.get("comparison")] if x]
@@ -396,7 +382,7 @@ with tabs[1]:
                             st.image(
                                 base64.b64decode(b64),
                                 caption=f"Sentinel-2 RGB ({item['year']}) • ~{sat_info['patch_km']}×{sat_info['patch_km']} km",
-                                width=380,
+                                width=420,
                             )
                         else:
                             st.warning(item.get("satellite_error") or "Satellite RGB unavailable for this point.")
@@ -414,11 +400,13 @@ with tabs[1]:
         st.caption("Click anywhere inside Lahore District on the map above to inspect Sentinel-2 RGB imagery & indices.")
 
 
-# ================= TAB 3: URBAN EXPANSION =================
-with tabs[2]:
+# ================= PAGE: URBAN EXPANSION =================
+elif page == "Urban Expansion":
     if latest_change:
         s = latest_change["summary"]
-        st.subheader(f"Land-Cover Transition Matrix (km²) — {latest_change['year_t1']} (rows) → {latest_change['year_t2']} (cols)")
+        st.subheader(
+            f"Land-Cover Transition Matrix (km²) — {latest_change['year_t1']} (rows) → {latest_change['year_t2']} (cols)"
+        )
         labels = s["class_labels"]
         tm_df = pd.DataFrame(s["transition_matrix_km2"], index=labels, columns=labels)
         st.dataframe(tm_df, use_container_width=True)
@@ -445,8 +433,8 @@ with tabs[2]:
         st.info("No change-detection runs available yet.")
 
 
-# ================= TAB 4: HISTORICAL COMPARISON =================
-with tabs[3]:
+# ================= PAGE: HISTORICAL COMPARISON =================
+elif page == "Historical Comparison":
     st.subheader("Run New Change Detection on Backend")
     hc1, hc2, hc3, hc4 = st.columns([1, 1, 1, 1])
     t1_in = hc1.number_input("Baseline Year (T1)", min_value=2015, max_value=2030, value=2018)
@@ -457,7 +445,12 @@ with tabs[3]:
             try:
                 api_post(
                     "/api/change-detection/run",
-                    {"study_area_id": city_id, "year_t1": int(t1_in), "year_t2": int(t2_in), "confidence_threshold": float(thresh_in)},
+                    {
+                        "study_area_id": city_id,
+                        "year_t1": int(t1_in),
+                        "year_t2": int(t2_in),
+                        "confidence_threshold": float(thresh_in),
+                    },
                 )
                 st.success("Change detection completed!")
                 st.rerun()
@@ -465,12 +458,14 @@ with tabs[3]:
                 st.error(f"Failed: {exc}")
 
     for c in changes:
-        with st.expander(f"{c['year_t1']} → {c['year_t2']} | Newly Built-up: {c['newly_built_up_km2']} km² | Conf ≥ {int(c['confidence_threshold']*100)}%"):
+        with st.expander(
+            f"{c['year_t1']} → {c['year_t2']} | Newly Built-up: {c['newly_built_up_km2']} km² | Conf ≥ {int(c['confidence_threshold']*100)}%"
+        ):
             st.json({k: v for k, v in c["summary"].items() if k != "hotspots"})
 
 
-# ================= TAB 5: MODEL PERFORMANCE =================
-with tabs[4]:
+# ================= PAGE: MODEL PERFORMANCE =================
+elif page == "Model Performance":
     if latest_model:
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Test Accuracy", f"{latest_model['accuracy']*100:.2f}%", latest_model["model_name"])
@@ -516,15 +511,23 @@ with tabs[4]:
         st.info("No evaluated ViT model recorded yet.")
 
 
-# ================= TAB 6: REPORTS =================
-with tabs[5]:
+# ================= PAGE: REPORTS =================
+elif page == "Reports":
+    reports = api_get(f"/api/reports?study_area_id={city_id}", data_ver)
     rc1, rc2, rc3 = st.columns([1, 1, 2])
-    rep_t1 = rc1.number_input("Report T1", min_value=2015, max_value=2030, value=latest_change["year_t1"] if latest_change else 2018)
-    rep_t2 = rc2.number_input("Report T2", min_value=2015, max_value=2030, value=latest_change["year_t2"] if latest_change else 2026)
+    rep_t1 = rc1.number_input(
+        "Report T1", min_value=2015, max_value=2030, value=latest_change["year_t1"] if latest_change else 2018
+    )
+    rep_t2 = rc2.number_input(
+        "Report T2", min_value=2015, max_value=2030, value=latest_change["year_t2"] if latest_change else 2026
+    )
     if rc3.button("Generate New PDF Report", type="primary"):
         with st.spinner("Generating PDF on backend..."):
             try:
-                api_post("/api/reports/generate", {"study_area_id": city_id, "year_t1": int(rep_t1), "year_t2": int(rep_t2)})
+                api_post(
+                    "/api/reports/generate",
+                    {"study_area_id": city_id, "year_t1": int(rep_t1), "year_t2": int(rep_t2)},
+                )
                 st.success("Report generated!")
                 st.rerun()
             except Exception as exc:
@@ -533,8 +536,8 @@ with tabs[5]:
     for r in reports:
         col_r1, col_r2 = st.columns([3, 1])
         col_r1.write(f"📄 **{r['study_area_id']} ({r['year_t1']}–{r['year_t2']})** • `{r['created_at']}`")
-        try:
-            pdf_bytes = requests.get(f"{st.session_state.backend_url}{r['download_url']}", timeout=20).content
+        if col_r2.button("Prepare PDF", key=f"prep_rep_{r['id']}"):
+            pdf_bytes = requests.get(f"{st.session_state.backend_url}{r['download_url']}", timeout=25).content
             col_r2.download_button(
                 "Download PDF",
                 data=pdf_bytes,
@@ -542,12 +545,11 @@ with tabs[5]:
                 mime="application/pdf",
                 key=f"dl_rep_{r['id']}",
             )
-        except Exception:
-            col_r2.caption("Unavailable")
 
 
-# ================= TAB 7: BACKEND PIPELINE =================
-with tabs[6]:
+# ================= PAGE: BACKEND PIPELINE =================
+elif page == "Backend Pipeline":
+    sat_meta = api_get(f"/api/satellite/metadata?study_area_id={city_id}", data_ver)
     st.subheader("Live Colab / Backend Pipeline Controls")
     bp1, bp2 = st.columns(2)
     with bp1:
@@ -591,3 +593,22 @@ with tabs[6]:
         )
     else:
         st.caption("No satellite GeoTIFFs registered in backend DB yet.")
+
+
+# Non-blocking background auto-sync watcher at bottom of page
+@st.fragment(run_every=15 if auto_poll else None)
+def _watch_backend_pipeline() -> None:
+    if not auto_poll:
+        return
+    try:
+        pstat = api_get(f"/api/system/pipeline-status?study_area_id={city_id}", data_version="uncached", timeout=6)
+        ver = str(pstat.get("data_version"))
+        if st.session_state.last_data_version and ver != st.session_state.last_data_version:
+            st.session_state.last_data_version = ver
+            cached_get.clear()
+            st.rerun()
+    except Exception:
+        pass
+
+
+_watch_backend_pipeline()
