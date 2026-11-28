@@ -10,7 +10,7 @@ import {
 } from "react-leaflet";
 import type { ChangeDetectionRecord, InspectLocationResponse } from "../api/client";
 import { api } from "../api/client";
-import { Layers, SplitSquareHorizontal, AlertTriangle, Crosshair, Loader2 } from "lucide-react";
+import { Layers, SplitSquareHorizontal, AlertTriangle, Crosshair, Loader2, Maximize2, X } from "lucide-react";
 
 interface MapExplorerProps {
   cityId: string;
@@ -54,6 +54,7 @@ export function MapExplorer({
   const [clickedPoint, setClickedPoint] = useState<[number, number] | null>(null);
   const [inspectLoading, setInspectLoading] = useState(false);
   const [inspectData, setInspectData] = useState<InspectLocationResponse | null>(null);
+  const [enlargedImage, setEnlargedImage] = useState<{ url: string; title: string } | null>(null);
 
   const handleMapClick = async (lat: number, lon: number) => {
     setClickedPoint([lat, lon]);
@@ -406,18 +407,32 @@ export function MapExplorer({
                   className="bg-slate-900/70 border border-slate-800 rounded-lg p-4 flex flex-col sm:flex-row gap-4 items-start"
                 >
                   {item.satellite?.rgb_data_url ? (
-                    <div className="shrink-0 space-y-1">
-                      <img
-                        src={item.satellite.rgb_data_url}
-                        alt={`Sentinel-2 ${item.year}`}
-                        className="w-44 h-44 rounded-lg border border-slate-700 object-cover"
-                      />
-                      <div className="text-[11px] text-slate-400 text-center">
+                    <div className="shrink-0 space-y-1.5 w-full sm:w-80 lg:w-96">
+                      <div
+                        onClick={() =>
+                          setEnlargedImage({
+                            url: item.satellite!.rgb_data_url,
+                            title: `Sentinel-2 RGB (${item.year}) • ${item.lat}, ${item.lon} • ${item.landcover_class ?? ""}`,
+                          })
+                        }
+                        className="relative group cursor-pointer"
+                      >
+                        <img
+                          src={item.satellite.rgb_data_url}
+                          alt={`Sentinel-2 ${item.year}`}
+                          className="w-full aspect-square rounded-lg border border-slate-700 object-cover"
+                        />
+                        <div className="absolute bottom-2 right-2 bg-slate-900/80 text-slate-200 px-2 py-1 rounded text-[11px] flex items-center gap-1 opacity-80 group-hover:opacity-100">
+                          <Maximize2 className="w-3 h-3" />
+                          Enlarge
+                        </div>
+                      </div>
+                      <div className="text-xs text-slate-400 text-center">
                         Sentinel-2 RGB ({item.year}) • ~{item.satellite.patch_km}×{item.satellite.patch_km} km
                       </div>
                     </div>
                   ) : (
-                    <div className="w-44 h-44 shrink-0 rounded-lg border border-slate-800 bg-slate-950 flex items-center justify-center text-xs text-slate-500 text-center p-3">
+                    <div className="w-full sm:w-80 lg:w-96 aspect-square shrink-0 rounded-lg border border-slate-800 bg-slate-950 flex items-center justify-center text-xs text-slate-500 text-center p-3">
                       {item.in_bounds
                         ? "Satellite RGB unavailable for this point"
                         : "Clicked outside Lahore District raster"}
@@ -468,6 +483,33 @@ export function MapExplorer({
           </div>
         )}
       </div>
+
+      {enlargedImage && (
+        <div
+          onClick={() => setEnlargedImage(null)}
+          className="fixed inset-0 z-[2000] bg-black/80 backdrop-blur-sm flex items-center justify-center p-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-[#0B1222] border border-slate-700 rounded-xl p-4 max-w-2xl w-full space-y-3"
+          >
+            <div className="flex items-center justify-between text-sm font-semibold text-white">
+              <span>{enlargedImage.title}</span>
+              <button
+                onClick={() => setEnlargedImage(null)}
+                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <img
+              src={enlargedImage.url}
+              alt={enlargedImage.title}
+              className="w-full max-h-[75vh] object-contain rounded-lg border border-slate-800"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -75,7 +75,7 @@ def _read_satellite_patch_rgb_and_indices(
     sat_source: str,
     lat: float,
     lon: float,
-    window_px: int = 128,
+    window_px: int = 160,
 ) -> dict[str, Any] | None:
     """Read a centered RGB + spectral-index window around (lat, lon) from local or HF COG."""
     env_opts = (
@@ -116,11 +116,12 @@ def _read_satellite_patch_rgb_and_indices(
     rgb = np.power(rgb, 1.0 / 1.35)
     rgb_u8 = (rgb * 255).astype(np.uint8)
 
-    img = Image.fromarray(rgb_u8, mode="RGB").resize((256, 256), Image.Resampling.NEAREST)
+    out_size = 512
+    img = Image.fromarray(rgb_u8, mode="RGB").resize((out_size, out_size), Image.Resampling.NEAREST)
     draw = ImageDraw.Draw(img)
-    cx = int(((col - c0) / max(w_win, 1)) * 256)
-    cy = int(((row - r0) / max(h_win, 1)) * 256)
-    draw.ellipse((cx - 8, cy - 8, cx + 8, cy + 8), outline=(16, 185, 129), width=2)
+    cx = int(((col - c0) / max(w_win, 1)) * out_size)
+    cy = int(((row - r0) / max(h_win, 1)) * out_size)
+    draw.ellipse((cx - 12, cy - 12, cx + 12, cy + 12), outline=(16, 185, 129), width=3)
 
     buf = io.BytesIO()
     img.save(buf, format="PNG")
