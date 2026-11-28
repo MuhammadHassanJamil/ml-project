@@ -219,6 +219,10 @@ def test_fastapi_endpoints() -> None:
         assert r_sync.status_code == 200
         assert "classifications_synced" in r_sync.json()
 
+        r_insp = client.get("/api/layers/inspect?lat=31.5204&lon=74.3587&year=2025&study_area_id=lahore_district")
+        assert r_insp.status_code == 200
+        assert r_insp.json()["primary"]["year"] == 2025
+
 
 def test_patch_extraction_vit_training_and_inference_e2e(tmp_path: Path) -> None:
     """Test Stage 3-5 end-to-end: patch extraction, human review, ViT from scratch, inference."""

@@ -29,6 +29,7 @@ from backend.database.session import get_db
 from backend.services.raster_render import (
     CHANGE_COLORS_RGBA,
     CLASS_COLORS_RGBA,
+    inspect_location_at_latlon,
     render_categorical_raster_png,
 )
 from backend.services.report_service import generate_urban_expansion_pdf
@@ -546,6 +547,60 @@ def serve_layer_png(filename: str) -> FileResponse:
     if not target.exists():
         raise HTTPException(status_code=404, detail="Layer image not found.")
     return FileResponse(target, media_type="image/png")
+
+
+@router.get("/layers/inspect")
+def inspect_map_point(
+    lat: float,
+    lon: float,
+    year: int,
+    compare_year: Optional[int] = None,
+    study_area_id: str = "lahore_district",
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Inspect land-cover class, confidence, and Sentinel-2 RGB image crop at (lat, lon)."""
+    def _resolve_year(yr: int) -> dict[str, Any]:
+        lc = (
+            db.query(LandCoverClassification)
+            .filter(
+                LandCoverClassification.study_area_id == study_area_id,
+                LandCoverClassification.year == yr,
+            )
+            .order_by(LandCoverClassification.id.desc())
+            .first()
+        )
+        sat = (
+            db.query(SatelliteImage)
+            .filter(
+                SatelliteImage.study_area_id == study_area_id,
+                SatelliteImage.year == yr,
+            )
+            .order_by(SatelliteImage.id.desc())
+            .first()
+        )
+        prefix = study_area_id.replace("_district", "")
+        local_tif = Path(settings.DATA_DIR) / "satellite" / f"{prefix}_{yr}.tif"
+        sat_source: Optional[str] = None
+        if sat and Path(sat.file_path).exists():
+            sat_source = sat.file_path
+        elif local_tif.exists():
+            sat_source = str(local_tif)
+        elif study_area_id == "lahore_district" and yr in (2018, 2020, 2023, 2025, 2026):
+            sat_source = f"https://huggingface.co/datasets/MHASSAN178/landwatch-lahore-s2/resolve/main/satellite/lahore_{yr}.tif"
+
+        return inspect_location_at_latlon(
+            lat=lat,
+            lon=lon,
+            year=yr,
+            class_raster_path=lc.class_raster_path if lc else None,
+            conf_raster_path=lc.confidence_raster_path if lc else None,
+            sat_source=sat_source,
+            confidence_threshold=settings.CHANGE_CONFIDENCE_THRESHOLD,
+        )
+
+    primary = _resolve_year(year)
+    comparison = _resolve_year(compare_year) if compare_year is not None else None
+    return {"primary": primary, "comparison": comparison}
 
 
 @router.get("/models/performance")

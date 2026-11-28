@@ -98,6 +98,26 @@ export interface ReportRecord {
   created_at: string;
 }
 
+export interface InspectLocationResponse {
+  primary: {
+    year: number;
+    lat: number;
+    lon: number;
+    in_bounds: boolean;
+    landcover_class: string | null;
+    confidence: number | null;
+    is_uncertain: boolean;
+    satellite: {
+      rgb_data_url: string;
+      ndvi: number | null;
+      ndbi: number | null;
+      mndwi: number | null;
+      patch_km: number;
+    } | null;
+  };
+  comparison: InspectLocationResponse["primary"] | null;
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   if (!res.ok) {
@@ -148,4 +168,16 @@ export const api = {
     fetchJson<Record<string, any>>(`/api/system/sync-outputs?study_area_id=${study_area_id}`, {
       method: "POST",
     }),
+  inspectLocation: (
+    study_area_id: string,
+    lat: number,
+    lon: number,
+    year: number,
+    compare_year?: number
+  ) => {
+    const cmp = compare_year !== undefined ? `&compare_year=${compare_year}` : "";
+    return fetchJson<InspectLocationResponse>(
+      `/api/layers/inspect?study_area_id=${study_area_id}&lat=${lat}&lon=${lon}&year=${year}${cmp}`
+    );
+  },
 };

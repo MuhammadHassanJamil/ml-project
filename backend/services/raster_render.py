@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import base64
+import io
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 import rasterio
-from PIL import Image
+from PIL import Image, ImageDraw
 from pyproj import Transformer
+from rasterio.windows import Window
+
+from geospatial.indices.spectral_indices import compute_all_indices
+from ml.models.vit_landcover import ID2LABEL
 
 CLASS_COLORS_RGBA = {
     0: (239, 68, 68, 215),     # Built-up: Crisp Red
@@ -62,4 +68,132 @@ def render_categorical_raster_png(
         "bounds_leaflet": [[float(lat_min), float(lon_min)], [float(lat_max), float(lon_max)]],
         "width": w,
         "height": h,
+    }
+
+
+def _read_satellite_patch_rgb_and_indices(
+    sat_source: str,
+    lat: float,
+    lon: float,
+    window_px: int = 128,
+) -> dict[str, Any] | None:
+    """Read a centered RGB + spectral-index window around (lat, lon) from local or HF COG."""
+    env_opts = (
+        {
+            "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+            "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
+            "GDAL_HTTP_MAX_RETRY": "3",
+            "GDAL_HTTP_TIMEOUT": "20",
+        }
+        if sat_source.startswith("http")
+        else {}
+    )
+    half = window_px // 2
+    with rasterio.Env(**env_opts):
+        with rasterio.open(sat_source) as src:
+            transformer = Transformer.from_crs("EPSG:4326", src.crs, always_xy=True)
+            x, y = transformer.transform(lon, lat)
+            row, col = src.index(x, y)
+            if row < 0 or row >= src.height or col < 0 or col >= src.width:
+                return None
+
+            r0 = max(0, row - half)
+            c0 = max(0, col - half)
+            h_win = min(window_px, src.height - r0)
+            w_win = min(window_px, src.width - c0)
+            win = Window(c0, r0, w_win, h_win)
+            # Bands: 1=B2(Blue), 2=B3(Green), 3=B4(Red), 4=B8(NIR), 5=B11(SWIR1)
+            patch = src.read([1, 2, 3, 4, 5], window=win).astype(np.float32)
+
+    nodata_mask = np.isnan(patch[0]) | (patch[0] <= -1.0)
+    if np.all(nodata_mask):
+        return None
+
+    # True-color RGB (B4, B3, B2) contrast-stretched & gamma-corrected
+    rgb = np.stack([patch[2], patch[1], patch[0]], axis=-1)
+    rgb = np.where(np.isnan(rgb) | (rgb < 0), 0.0, rgb)
+    rgb = np.clip((rgb - 0.02) / 0.28, 0.0, 1.0)
+    rgb = np.power(rgb, 1.0 / 1.35)
+    rgb_u8 = (rgb * 255).astype(np.uint8)
+
+    img = Image.fromarray(rgb_u8, mode="RGB").resize((256, 256), Image.Resampling.NEAREST)
+    draw = ImageDraw.Draw(img)
+    cx = int(((col - c0) / max(w_win, 1)) * 256)
+    cy = int(((row - r0) / max(h_win, 1)) * 256)
+    draw.ellipse((cx - 8, cy - 8, cx + 8, cy + 8), outline=(16, 185, 129), width=2)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    # Local 5x5 pixel mean spectral indices around clicked point
+    lr, lc = row - r0, col - c0
+    sub_mask = ~nodata_mask[max(0, lr - 2) : lr + 3, max(0, lc - 2) : lc + 3]
+    indices = compute_all_indices(
+        {
+            "B3": patch[1, max(0, lr - 2) : lr + 3, max(0, lc - 2) : lc + 3],
+            "B4": patch[2, max(0, lr - 2) : lr + 3, max(0, lc - 2) : lc + 3],
+            "B8": patch[3, max(0, lr - 2) : lr + 3, max(0, lc - 2) : lc + 3],
+            "B11": patch[4, max(0, lr - 2) : lr + 3, max(0, lc - 2) : lc + 3],
+        },
+        nodata_mask=~sub_mask,
+    )
+    return {
+        "rgb_data_url": f"data:image/png;base64,{b64}",
+        "ndvi": round(float(np.nanmean(indices["NDVI"])), 3) if np.any(sub_mask) else None,
+        "ndbi": round(float(np.nanmean(indices["NDBI"])), 3) if np.any(sub_mask) else None,
+        "mndwi": round(float(np.nanmean(indices["MNDWI"])), 3) if np.any(sub_mask) else None,
+        "patch_km": round(w_win * 0.02, 2),
+    }
+
+
+def inspect_location_at_latlon(
+    lat: float,
+    lon: float,
+    year: int,
+    class_raster_path: Optional[str | Path],
+    conf_raster_path: Optional[str | Path],
+    sat_source: Optional[str],
+    confidence_threshold: float = 0.65,
+) -> dict[str, Any]:
+    """Return classification, confidence, and Sentinel-2 RGB crop at (lat, lon) for a year."""
+    class_name: Optional[str] = None
+    confidence: Optional[float] = None
+    in_bounds = False
+
+    if class_raster_path and Path(class_raster_path).exists():
+        with rasterio.open(class_raster_path) as src:
+            transformer = Transformer.from_crs("EPSG:4326", src.crs, always_xy=True)
+            x, y = transformer.transform(lon, lat)
+            r, c = src.index(x, y)
+            if 0 <= r < src.height and 0 <= c < src.width:
+                val = int(src.read(1, window=Window(c, r, 1, 1))[0, 0])
+                if val != 255:
+                    in_bounds = True
+                    class_name = ID2LABEL.get(val, f"Class {val}")
+
+    if in_bounds and conf_raster_path and Path(conf_raster_path).exists():
+        with rasterio.open(conf_raster_path) as csrc:
+            transformer = Transformer.from_crs("EPSG:4326", csrc.crs, always_xy=True)
+            x, y = transformer.transform(lon, lat)
+            r, c = csrc.index(x, y)
+            if 0 <= r < csrc.height and 0 <= c < csrc.width:
+                confidence = round(float(csrc.read(1, window=Window(c, r, 1, 1))[0, 0]), 4)
+
+    sat_info = None
+    if sat_source:
+        try:
+            sat_info = _read_satellite_patch_rgb_and_indices(sat_source, lat, lon)
+        except Exception:
+            sat_info = None
+
+    return {
+        "year": year,
+        "lat": round(lat, 6),
+        "lon": round(lon, 6),
+        "in_bounds": in_bounds or (sat_info is not None),
+        "landcover_class": class_name,
+        "confidence": confidence,
+        "is_uncertain": (confidence is not None and confidence < confidence_threshold),
+        "satellite": sat_info,
     }

@@ -6,10 +6,11 @@ import {
   ImageOverlay,
   CircleMarker,
   Popup,
+  useMapEvents,
 } from "react-leaflet";
-import type { ChangeDetectionRecord } from "../api/client";
+import type { ChangeDetectionRecord, InspectLocationResponse } from "../api/client";
 import { api } from "../api/client";
-import { Layers, SplitSquareHorizontal, AlertTriangle } from "lucide-react";
+import { Layers, SplitSquareHorizontal, AlertTriangle, Crosshair, Loader2 } from "lucide-react";
 
 interface MapExplorerProps {
   cityId: string;
@@ -49,6 +50,30 @@ export function MapExplorer({
     image_url: string;
     bounds: [[number, number], [number, number]];
   } | null>(null);
+
+  const [clickedPoint, setClickedPoint] = useState<[number, number] | null>(null);
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspectData, setInspectData] = useState<InspectLocationResponse | null>(null);
+
+  const handleMapClick = async (lat: number, lon: number) => {
+    setClickedPoint([lat, lon]);
+    setInspectLoading(true);
+    try {
+      const cmp = sideBySide ? compareYear : undefined;
+      const res = await api.inspectLocation(cityId, lat, lon, selectedYear, cmp);
+      setInspectData(res);
+    } catch {
+      setInspectData(null);
+    } finally {
+      setInspectLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (clickedPoint) {
+      handleMapClick(clickedPoint[0], clickedPoint[1]);
+    }
+  }, [selectedYear, compareYear, sideBySide]);
 
   useEffect(() => {
     if (availableYears.length > 0 && !availableYears.includes(selectedYear)) {
@@ -116,6 +141,7 @@ export function MapExplorer({
         scrollWheelZoom={true}
       >
         <TileLayer url={tileUrl} attribution="&copy; Esri / OpenStreetMap" />
+        <MapClickWatcher onClickPoint={handleMapClick} />
         {basemap === "dark" && (
           <TileLayer
             url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"
@@ -138,6 +164,18 @@ export function MapExplorer({
         )}
         {!sideBySide && showChangeOverlay && changeLayer && (
           <ImageOverlay url={`${changeLayer.image_url}?v=2`} bounds={changeLayer.bounds} opacity={0.85} />
+        )}
+        {clickedPoint && (
+          <CircleMarker
+            center={clickedPoint}
+            radius={7}
+            pathOptions={{
+              color: "#10B981",
+              fillColor: "#34D399",
+              fillOpacity: 0.9,
+              weight: 2,
+            }}
+          />
         )}
         {!sideBySide &&
           showHotspots &&
@@ -335,6 +373,110 @@ export function MapExplorer({
           </div>
         ))}
       </div>
+
+      {/* Click-to-Inspect Satellite Imagery Panel */}
+      <div className="bg-[#0B1222] border border-slate-800 rounded-xl p-5">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <Crosshair className="w-4 h-4 text-emerald-400" />
+            <span>Point Satellite Imagery &amp; Classification Inspector</span>
+          </div>
+          {inspectLoading && (
+            <span className="flex items-center gap-1.5 text-xs text-emerald-400">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              Loading Sentinel-2 RGB patch...
+            </span>
+          )}
+        </div>
+
+        {!clickedPoint && (
+          <p className="text-xs text-slate-400">
+            Click anywhere inside Lahore District on the map above to view the real Sentinel-2 true-color
+            satellite image, spectral indices (NDVI, NDBI, MNDWI), and ViT classification for the selected year.
+          </p>
+        )}
+
+        {inspectData && (
+          <div className={`grid grid-cols-1 ${inspectData.comparison ? "md:grid-cols-2" : ""} gap-4`}>
+            {[inspectData.primary, inspectData.comparison].filter(Boolean).map((item) => {
+              if (!item) return null;
+              return (
+                <div
+                  key={item.year}
+                  className="bg-slate-900/70 border border-slate-800 rounded-lg p-4 flex flex-col sm:flex-row gap-4 items-start"
+                >
+                  {item.satellite?.rgb_data_url ? (
+                    <div className="shrink-0 space-y-1">
+                      <img
+                        src={item.satellite.rgb_data_url}
+                        alt={`Sentinel-2 ${item.year}`}
+                        className="w-44 h-44 rounded-lg border border-slate-700 object-cover"
+                      />
+                      <div className="text-[11px] text-slate-400 text-center">
+                        Sentinel-2 RGB ({item.year}) • ~{item.satellite.patch_km}×{item.satellite.patch_km} km
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="w-44 h-44 shrink-0 rounded-lg border border-slate-800 bg-slate-950 flex items-center justify-center text-xs text-slate-500 text-center p-3">
+                      {item.in_bounds
+                        ? "Satellite RGB unavailable for this point"
+                        : "Clicked outside Lahore District raster"}
+                    </div>
+                  )}
+
+                  <div className="text-xs space-y-2 flex-1">
+                    <div className="text-sm font-bold text-emerald-400">Year {item.year}</div>
+                    <div>
+                      <span className="text-slate-400">Coordinates:</span>{" "}
+                      <span className="text-slate-200">{item.lat}, {item.lon}</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Predicted Class:</span>{" "}
+                      <span className="font-semibold text-white">
+                        {item.landcover_class ?? "Outside boundary"}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400">Confidence:</span>{" "}
+                      <span className="text-slate-200">
+                        {item.confidence !== null ? `${(item.confidence * 100).toFixed(1)}%` : "—"}
+                        {item.is_uncertain && (
+                          <span className="ml-2 text-amber-400">(Uncertain &lt; 65%)</span>
+                        )}
+                      </span>
+                    </div>
+                    {item.satellite && (
+                      <div className="pt-2 border-t border-slate-800 grid grid-cols-3 gap-2">
+                        <div>
+                          <div className="text-slate-500">NDVI</div>
+                          <div className="font-semibold text-emerald-300">{item.satellite.ndvi ?? "—"}</div>
+                        </div>
+                        <div>
+                          <div className="text-slate-500">NDBI</div>
+                          <div className="font-semibold text-orange-300">{item.satellite.ndbi ?? "—"}</div>
+                        </div>
+                        <div>
+                          <div className="text-slate-500">MNDWI</div>
+                          <div className="font-semibold text-sky-300">{item.satellite.mndwi ?? "—"}</div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
+}
+
+function MapClickWatcher({ onClickPoint }: { onClickPoint: (lat: number, lon: number) => void }) {
+  useMapEvents({
+    click(e) {
+      onClickPoint(e.latlng.lat, e.latlng.lng);
+    },
+  });
+  return null;
 }
