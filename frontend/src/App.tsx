@@ -129,6 +129,23 @@ export default function App() {
     }
   };
 
+  const handleSyncLocalOutputs = async () => {
+    setErrorMsg(null);
+    setStatusMsg("Scanning local data/processed, ml/checkpoints, and reports...");
+    try {
+      const res = await api.syncLocalOutputs(cityId);
+      setStatusMsg(
+        `Sync complete — Classifications: ${res.classifications_synced?.length ?? 0}, ` +
+          `Models: ${res.models_synced?.length ?? 0}, ` +
+          `Changes: ${res.change_detections_synced?.length ?? 0}`
+      );
+      await loadAll();
+    } catch (err: any) {
+      setStatusMsg(null);
+      setErrorMsg(err.message);
+    }
+  };
+
   const navItems: Array<{ id: NavTab; label: string; icon: any }> = [
     { id: "overview", label: "Overview", icon: LayoutDashboard },
     { id: "map", label: "Map Explorer", icon: MapIcon },
@@ -612,6 +629,21 @@ export default function App() {
         {/* TAB: SETTINGS */}
         {activeTab === "settings" && (
           <div className="space-y-4">
+            <div className="bg-[#0B1222] border border-slate-800 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h3 className="font-semibold text-white">Sync Colab / Local Pipeline Outputs</h3>
+                <p className="text-xs text-slate-400">
+                  Import extracted GeoTIFFs (<code>data/processed/</code>), trained ViT summaries (
+                  <code>ml/checkpoints/</code>), and PDFs (<code>reports/</code>) into the dashboard.
+                </p>
+              </div>
+              <button
+                onClick={handleSyncLocalOutputs}
+                className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-4 py-2 rounded-lg text-sm transition"
+              >
+                Sync Local Outputs
+              </button>
+            </div>
             <div className="bg-[#0B1222] border border-slate-800 rounded-xl p-5 space-y-3">
               <h3 className="font-semibold text-white flex items-center gap-2">
                 <Activity className="w-4 h-4 text-emerald-400" />

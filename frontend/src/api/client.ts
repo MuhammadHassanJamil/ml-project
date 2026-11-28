@@ -144,4 +144,8 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ study_area_id, year }),
     }),
+  syncLocalOutputs: (study_area_id: string) =>
+    fetchJson<Record<string, any>>(`/api/system/sync-outputs?study_area_id=${study_area_id}`, {
+      method: "POST",
+    }),
 };

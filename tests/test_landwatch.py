@@ -215,6 +215,10 @@ def test_fastapi_endpoints() -> None:
         assert r_dl.status_code == 200
         assert r_dl.headers["content-type"] == "application/pdf"
 
+        r_sync = client.post("/api/system/sync-outputs?study_area_id=lahore_district")
+        assert r_sync.status_code == 200
+        assert "classifications_synced" in r_sync.json()
+
 
 def test_patch_extraction_vit_training_and_inference_e2e(tmp_path: Path) -> None:
     """Test Stage 3-5 end-to-end: patch extraction, human review, ViT from scratch, inference."""

@@ -14,6 +14,7 @@ from backend.api.routes import router
 from backend.app.config import get_settings
 from backend.database.models import StudyArea
 from backend.database.session import SessionLocal, init_db
+from backend.services.sync_results import sync_local_outputs
 from geospatial.boundaries.boundary_manager import load_cities_config
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,8 @@ def _seed_study_areas_from_config() -> None:
                 if meta_json:
                     existing.metadata_json = meta_json
         db.commit()
+        for city_id in cfg.get("cities", {}).keys():
+            sync_local_outputs(db, study_area_id=city_id)
     finally:
         db.close()
 

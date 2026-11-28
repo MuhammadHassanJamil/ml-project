@@ -32,6 +32,7 @@ from backend.services.raster_render import (
     render_categorical_raster_png,
 )
 from backend.services.report_service import generate_urban_expansion_pdf
+from backend.services.sync_results import sync_local_outputs
 from geospatial.acquisition.copernicus_pipeline import acquire_sentinel2_composite_stac
 from geospatial.acquisition.gee_pipeline import GEECredentialsError, acquire_sentinel2_composite_gee
 from geospatial.boundaries.boundary_manager import get_city_config
@@ -95,6 +96,14 @@ def health_check(db: Session = Depends(get_db)) -> dict[str, Any]:
         "database_backend": "postgis" if settings.is_postgis else "sqlite",
         "study_areas_loaded": areas_count,
     }
+
+
+@router.post("/system/sync-outputs")
+def sync_outputs_endpoint(
+    study_area_id: str = "lahore_district", db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Scan local data/processed, ml/checkpoints, data/satellite, and reports into DB."""
+    return sync_local_outputs(db, study_area_id=study_area_id)
 
 
 @router.get("/study-areas")
