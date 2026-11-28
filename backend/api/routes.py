@@ -101,10 +101,12 @@ def health_check(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 @router.post("/system/sync-outputs")
 def sync_outputs_endpoint(
-    study_area_id: str = "lahore_district", db: Session = Depends(get_db)
+    study_area_id: str = "lahore_district",
+    force_refresh: bool = True,
+    db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Scan local data/processed, ml/checkpoints, data/satellite, and reports into DB."""
-    return sync_local_outputs(db, study_area_id=study_area_id)
+    return sync_local_outputs(db, study_area_id=study_area_id, force_refresh=force_refresh)
 
 
 @router.get("/study-areas")

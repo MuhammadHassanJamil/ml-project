@@ -43,7 +43,11 @@ def _compute_class_areas_from_raster(class_tif: Path) -> dict[str, float]:
         }
 
 
-def sync_local_outputs(db: Session, study_area_id: str = "lahore_district") -> dict[str, Any]:
+def sync_local_outputs(
+    db: Session,
+    study_area_id: str = "lahore_district",
+    force_refresh: bool = False,
+) -> dict[str, Any]:
     """Scan local directories for real pipeline artifacts and register them in SQLite/PostGIS."""
     summary: dict[str, Any] = {
         "satellite_synced": [],
@@ -52,6 +56,10 @@ def sync_local_outputs(db: Session, study_area_id: str = "lahore_district") -> d
         "change_detections_synced": [],
         "reports_synced": [],
     }
+    proc_dir = Path(settings.DATA_DIR) / "processed"
+    if force_refresh:
+        for old_png in proc_dir.glob(f"{study_area_id}_*.png"):
+            old_png.unlink(missing_ok=True)
 
     # 1. Sync Satellite Composites
     sat_dir = Path(settings.DATA_DIR) / "satellite"
@@ -108,16 +116,22 @@ def sync_local_outputs(db: Session, study_area_id: str = "lahore_district") -> d
             db.commit()
             db.refresh(mv)
             summary["models_synced"].append(model_name)
+        elif force_refresh:
+            mv.architecture = ts_data.get("model_architecture", "ViTForImageClassification")
+            mv.vit_config_json = ts_data.get("vit_settings", {})
+            mv.checkpoint_path = str(best_dir if best_dir.exists() else run_dir)
+            db.commit()
+            summary["models_synced"].append(model_name)
         latest_mv = mv
 
         test_metrics = ts_data.get("test_metrics")
         if test_metrics:
-            ev_exists = (
+            ev = (
                 db.query(ModelEvaluation)
                 .filter(ModelEvaluation.model_version_id == mv.id)
                 .first()
             )
-            if ev_exists is None:
+            if ev is None:
                 db.add(
                     ModelEvaluation(
                         model_version_id=mv.id,
@@ -132,9 +146,17 @@ def sync_local_outputs(db: Session, study_area_id: str = "lahore_district") -> d
                     )
                 )
                 db.commit()
+            elif force_refresh:
+                ev.accuracy = float(test_metrics.get("accuracy", 0.0))
+                ev.macro_precision = float(test_metrics.get("macro_precision", 0.0))
+                ev.macro_recall = float(test_metrics.get("macro_recall", 0.0))
+                ev.macro_f1 = float(test_metrics.get("macro_f1", 0.0))
+                ev.confusion_matrix_json = test_metrics.get("confusion_matrix", [])
+                ev.per_class_json = test_metrics.get("per_class", [])
+                ev.training_history_json = ts_data.get("history", [])
+                db.commit()
 
     # 3. Sync Land-Cover Classification Rasters
-    proc_dir = Path(settings.DATA_DIR) / "processed"
     cls_by_year: dict[int, LandCoverClassification] = {}
     for cls_tif in sorted(proc_dir.glob(f"{study_area_id}_*_landcover.tif")):
         m = re.search(r"_(\d{4})_landcover\.tif$", cls_tif.name)
@@ -150,20 +172,28 @@ def sync_local_outputs(db: Session, study_area_id: str = "lahore_district") -> d
             )
             .first()
         )
-        if existing is None:
+        if existing is None or force_refresh:
             areas = _compute_class_areas_from_raster(cls_tif)
-            lc = LandCoverClassification(
-                study_area_id=study_area_id,
-                year=yr,
-                model_version_id=latest_mv.id if latest_mv else None,
-                class_areas_km2_json=areas,
-                class_raster_path=str(cls_tif),
-                confidence_raster_path=str(conf_tif) if conf_tif.exists() else None,
-                config_json={"source": "synced_from_disk"},
-            )
-            db.add(lc)
-            db.commit()
-            db.refresh(lc)
+            if existing is None:
+                lc = LandCoverClassification(
+                    study_area_id=study_area_id,
+                    year=yr,
+                    model_version_id=latest_mv.id if latest_mv else None,
+                    class_areas_km2_json=areas,
+                    class_raster_path=str(cls_tif),
+                    confidence_raster_path=str(conf_tif) if conf_tif.exists() else None,
+                    config_json={"source": "synced_from_disk"},
+                )
+                db.add(lc)
+                db.commit()
+                db.refresh(lc)
+            else:
+                lc = existing
+                lc.model_version_id = latest_mv.id if latest_mv else None
+                lc.class_areas_km2_json = areas
+                lc.class_raster_path = str(cls_tif)
+                lc.confidence_raster_path = str(conf_tif) if conf_tif.exists() else None
+                db.commit()
             db.add(
                 HistoricalClassification(
                     classification_id=lc.id,
@@ -191,7 +221,7 @@ def sync_local_outputs(db: Session, study_area_id: str = "lahore_district") -> d
             )
             .first()
         )
-        if existing_cd is None:
+        if existing_cd is None or force_refresh:
             c1, c2 = cls_by_year[t1], cls_by_year[t2]
             out_chg = proc_dir / f"{study_area_id}_change_{t1}_{t2}.tif"
             cd_summary = detect_landcover_changes(
@@ -204,20 +234,28 @@ def sync_local_outputs(db: Session, study_area_id: str = "lahore_district") -> d
                 confidence_threshold=settings.CHANGE_CONFIDENCE_THRESHOLD,
                 output_change_raster=out_chg,
             )
-            db.add(
-                ChangeDetectionResult(
-                    study_area_id=study_area_id,
-                    year_t1=t1,
-                    year_t2=t2,
-                    t1_classification_id=c1.id,
-                    t2_classification_id=c2.id,
-                    confidence_threshold=settings.CHANGE_CONFIDENCE_THRESHOLD,
-                    newly_built_up_km2=cd_summary["newly_built_up_km2"],
-                    urban_growth_percentage=cd_summary["urban_growth_percentage"],
-                    summary_json=cd_summary,
-                    change_raster_path=str(out_chg),
+            if existing_cd is None:
+                db.add(
+                    ChangeDetectionResult(
+                        study_area_id=study_area_id,
+                        year_t1=t1,
+                        year_t2=t2,
+                        t1_classification_id=c1.id,
+                        t2_classification_id=c2.id,
+                        confidence_threshold=settings.CHANGE_CONFIDENCE_THRESHOLD,
+                        newly_built_up_km2=cd_summary["newly_built_up_km2"],
+                        urban_growth_percentage=cd_summary["urban_growth_percentage"],
+                        summary_json=cd_summary,
+                        change_raster_path=str(out_chg),
+                    )
                 )
-            )
+            else:
+                existing_cd.t1_classification_id = c1.id
+                existing_cd.t2_classification_id = c2.id
+                existing_cd.newly_built_up_km2 = cd_summary["newly_built_up_km2"]
+                existing_cd.urban_growth_percentage = cd_summary["urban_growth_percentage"]
+                existing_cd.summary_json = cd_summary
+                existing_cd.change_raster_path = str(out_chg)
             db.commit()
             summary["change_detections_synced"].append(f"{t1}->{t2}")
 
