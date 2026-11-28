@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   MapContainer,
   TileLayer,
@@ -55,18 +55,26 @@ export function MapExplorer({
   const [inspectLoading, setInspectLoading] = useState(false);
   const [inspectData, setInspectData] = useState<InspectLocationResponse | null>(null);
   const [enlargedImage, setEnlargedImage] = useState<{ url: string; title: string } | null>(null);
+  const inspectSeqRef = useRef(0);
 
   const handleMapClick = async (lat: number, lon: number) => {
+    const reqId = ++inspectSeqRef.current;
     setClickedPoint([lat, lon]);
     setInspectLoading(true);
     try {
       const cmp = sideBySide ? compareYear : undefined;
       const res = await api.inspectLocation(cityId, lat, lon, selectedYear, cmp);
-      setInspectData(res);
+      if (reqId === inspectSeqRef.current) {
+        setInspectData(res);
+      }
     } catch {
-      setInspectData(null);
+      if (reqId === inspectSeqRef.current) {
+        setInspectData(null);
+      }
     } finally {
-      setInspectLoading(false);
+      if (reqId === inspectSeqRef.current) {
+        setInspectLoading(false);
+      }
     }
   };
 

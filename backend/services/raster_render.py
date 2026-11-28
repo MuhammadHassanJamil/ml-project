@@ -75,15 +75,19 @@ def _read_satellite_patch_rgb_and_indices(
     sat_source: str,
     lat: float,
     lon: float,
-    window_px: int = 160,
+    window_px: int = 128,
 ) -> dict[str, Any] | None:
     """Read a centered RGB + spectral-index window around (lat, lon) from local or HF COG."""
     env_opts = (
         {
             "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
             "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
-            "GDAL_HTTP_MAX_RETRY": "3",
-            "GDAL_HTTP_TIMEOUT": "20",
+            "GDAL_HTTP_MAX_RETRY": "5",
+            "GDAL_HTTP_RETRY_DELAY": "1",
+            "GDAL_HTTP_TIMEOUT": "60",
+            "VSI_CACHE": "TRUE",
+            "VSI_CACHE_SIZE": "67108864",
+            "CPL_VSIL_CURL_CACHE_SIZE": "67108864",
         }
         if sat_source.startswith("http")
         else {}
@@ -182,10 +186,12 @@ def inspect_location_at_latlon(
                 confidence = round(float(csrc.read(1, window=Window(c, r, 1, 1))[0, 0]), 4)
 
     sat_info = None
+    sat_error = None
     if sat_source:
         try:
             sat_info = _read_satellite_patch_rgb_and_indices(sat_source, lat, lon)
-        except Exception:
+        except Exception as exc:
+            sat_error = str(exc)
             sat_info = None
 
     return {
@@ -197,4 +203,5 @@ def inspect_location_at_latlon(
         "confidence": confidence,
         "is_uncertain": (confidence is not None and confidence < confidence_threshold),
         "satellite": sat_info,
+        "satellite_error": sat_error,
     }
