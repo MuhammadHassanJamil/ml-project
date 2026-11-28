@@ -9,7 +9,7 @@ import {
 } from "react-leaflet";
 import type { ChangeDetectionRecord } from "../api/client";
 import { api } from "../api/client";
-import { Layers, Eye, SplitSquareHorizontal, AlertTriangle } from "lucide-react";
+import { Layers, SplitSquareHorizontal, AlertTriangle } from "lucide-react";
 
 interface MapExplorerProps {
   cityId: string;
@@ -32,9 +32,10 @@ export function MapExplorer({
 
   const [showBoundary, setShowBoundary] = useState(true);
   const [showLandcover, setShowLandcover] = useState(true);
-  const [showChangeOverlay, setShowChangeOverlay] = useState(true);
+  const [showChangeOverlay, setShowChangeOverlay] = useState(false);
   const [showHotspots, setShowHotspots] = useState(true);
-  const [basemap, setBasemap] = useState<"dark" | "satellite">("dark");
+  const [overlayOpacity, setOverlayOpacity] = useState(0.72);
+  const [basemap, setBasemap] = useState<"dark" | "streets" | "satellite">("dark");
 
   const [layerPrimary, setLayerPrimary] = useState<{
     image_url: string;
@@ -96,23 +97,31 @@ export function MapExplorer({
   const tileUrl =
     basemap === "satellite"
       ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
-      : "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
+      : basemap === "streets"
+      ? "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+      : "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}";
 
   const renderMap = (
     overlay: { image_url: string; bounds: [[number, number], [number, number]] } | null,
     yearLabel: number
   ) => (
-    <div className="relative h-[540px] w-full rounded-xl overflow-hidden border border-slate-800 bg-[#0B1222]">
+    <div className="relative h-[560px] w-full rounded-xl overflow-hidden border border-slate-800 bg-[#0B1222]">
       <div className="absolute top-3 left-14 z-[1000] bg-slate-900/90 backdrop-blur px-3 py-1 rounded-md border border-slate-700 text-xs font-semibold text-emerald-400">
         Year: {yearLabel}
       </div>
       <MapContainer
-        center={[31.5204, 74.3587]}
+        center={[31.46, 74.34]}
         zoom={11}
         className="h-full w-full"
         scrollWheelZoom={true}
       >
-        <TileLayer url={tileUrl} attribution="&copy; OpenStreetMap / Esri / CARTO" />
+        <TileLayer url={tileUrl} attribution="&copy; Esri / OpenStreetMap" />
+        {basemap === "dark" && (
+          <TileLayer
+            url="https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"
+            opacity={0.75}
+          />
+        )}
         {showBoundary && boundary && (
           <GeoJSON
             data={boundary}
@@ -120,15 +129,15 @@ export function MapExplorer({
               color: "#10B981",
               weight: 2.5,
               fillColor: "#10B981",
-              fillOpacity: 0.04,
+              fillOpacity: 0.03,
             }}
           />
         )}
         {showLandcover && overlay && (
-          <ImageOverlay url={overlay.image_url} bounds={overlay.bounds} opacity={0.75} />
+          <ImageOverlay url={`${overlay.image_url}?v=2`} bounds={overlay.bounds} opacity={overlayOpacity} />
         )}
         {!sideBySide && showChangeOverlay && changeLayer && (
-          <ImageOverlay url={changeLayer.image_url} bounds={changeLayer.bounds} opacity={0.8} />
+          <ImageOverlay url={`${changeLayer.image_url}?v=2`} bounds={changeLayer.bounds} opacity={0.85} />
         )}
         {!sideBySide &&
           showHotspots &&
@@ -268,13 +277,27 @@ export function MapExplorer({
             />
             Hotspots
           </label>
-          <button
-            onClick={() => setBasemap(basemap === "dark" ? "satellite" : "dark")}
-            className="flex items-center gap-1 px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+          <div className="flex items-center gap-2 text-slate-300">
+            <span>Opacity</span>
+            <input
+              type="range"
+              min="0.15"
+              max="1"
+              step="0.05"
+              value={overlayOpacity}
+              onChange={(e) => setOverlayOpacity(Number(e.target.value))}
+              className="w-20 accent-emerald-500"
+            />
+          </div>
+          <select
+            value={basemap}
+            onChange={(e) => setBasemap(e.target.value as "dark" | "streets" | "satellite")}
+            className="bg-slate-800 border border-slate-700 text-slate-200 rounded px-2.5 py-1 text-xs"
           >
-            <Eye className="w-3.5 h-3.5" />
-            {basemap === "dark" ? "Satellite Basemap" : "Dark Basemap"}
-          </button>
+            <option value="dark">Dark Basemap</option>
+            <option value="streets">OpenStreetMap</option>
+            <option value="satellite">Satellite Imagery</option>
+          </select>
         </div>
       </div>
 

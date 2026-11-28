@@ -11,22 +11,22 @@ from PIL import Image
 from pyproj import Transformer
 
 CLASS_COLORS_RGBA = {
-    0: (239, 68, 68, 200),     # Built-up: Red
-    1: (234, 179, 8, 190),     # Agricultural land: Amber/Gold
-    2: (34, 197, 94, 190),     # Vegetation: Green
-    3: (168, 162, 158, 170),   # Bare land: Warm Gray
-    4: (59, 130, 246, 210),    # Water: Blue
+    0: (239, 68, 68, 215),     # Built-up: Crisp Red
+    1: (234, 179, 8, 165),     # Agricultural land: Warm Gold
+    2: (16, 185, 129, 200),    # Vegetation: Emerald Green
+    3: (168, 162, 158, 150),   # Bare land: Sand Gray
+    4: (56, 189, 248, 225),    # Water: Bright Cyan Blue
 }
 
 CHANGE_COLORS_RGBA = {
     0: (0, 0, 0, 0),           # Unchanged: transparent
-    1: (100, 116, 139, 140),   # Existing Built-up: Slate
-    2: (249, 115, 22, 225),    # Agri -> Built-up: Orange
-    3: (239, 68, 68, 225),     # Veg -> Built-up: Red
-    4: (236, 72, 153, 225),    # Bare -> Built-up: Pink
-    5: (168, 85, 247, 225),    # Water -> Built-up: Purple
-    6: (234, 179, 8, 150),     # Other change: Yellow
-    7: (148, 163, 184, 120),   # Uncertain: Muted Gray
+    1: (100, 116, 139, 90),    # Existing Built-up: Subtle Slate
+    2: (249, 115, 22, 235),    # Agri -> Built-up: Bright Orange
+    3: (239, 68, 68, 235),     # Veg -> Built-up: Bright Red
+    4: (236, 72, 153, 235),    # Bare -> Built-up: Pink
+    5: (168, 85, 247, 235),    # Water -> Built-up: Purple
+    6: (0, 0, 0, 0),           # Other non-urban change: transparent so expansion pops
+    7: (148, 163, 184, 70),    # Uncertain: Subtle Muted Gray
 }
 
 
