@@ -19,8 +19,30 @@ from typing import Any, Optional
 import numpy as np
 import rasterio
 from pyproj import Transformer
+from rasterio.enums import Resampling
+from rasterio.warp import reproject
 
 from geospatial.indices.spectral_indices import compute_all_indices
+
+ESA_WORLDCOVER_2021_COG_BASE = (
+    "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/"
+    "ESA_WorldCover_10m_2021_v200_{tile}_Map.tif"
+)
+
+# Map ESA WorldCover v200 classes -> LandWatch AI 5 classes (255 = ignore/nodata)
+ESA_TO_LANDWATCH = {
+    10: 2,  # Tree cover -> Vegetation
+    20: 2,  # Shrubland -> Vegetation
+    30: 2,  # Grassland -> Vegetation
+    40: 1,  # Cropland -> Agricultural land
+    50: 0,  # Built-up -> Built-up
+    60: 3,  # Bare / sparse vegetation -> Bare land
+    70: 255,
+    80: 4,  # Permanent water bodies -> Water
+    90: 4,  # Herbaceous wetland -> Water
+    95: 2,
+    100: 2,
+}
 
 LANDCOVER_CLASSES = {
     0: "Built-up",
@@ -57,6 +79,63 @@ class PatchRecord:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def fetch_esa_worldcover_reference(
+    reference_satellite_tif: str | Path,
+    output_label_tif: str | Path = "data/training/esa_worldcover_2021_ref.tif",
+    tile_id: str = "N30E072",
+) -> str:
+    """Download & align ESA WorldCover 2021 (10m, CC BY 4.0) onto a Sentinel-2 composite grid.
+
+    Returns path to remapped uint8 weak-label GeoTIFF (classes 0..4, nodata=255).
+    """
+    cog_url = ESA_WORLDCOVER_2021_COG_BASE.format(tile=tile_id)
+    with rasterio.open(reference_satellite_tif) as ref:
+        dst_crs = ref.crs
+        dst_transform = ref.transform
+        dst_width = ref.width
+        dst_height = ref.height
+
+    esa_raw = np.zeros((dst_height, dst_width), dtype=np.uint8)
+    with rasterio.Env(
+        GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR",
+        CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif",
+        GDAL_HTTP_MAX_RETRY="5",
+        GDAL_HTTP_TIMEOUT="30",
+    ):
+        with rasterio.open(cog_url) as src:
+            reproject(
+                source=rasterio.band(src, 1),
+                destination=esa_raw,
+                src_transform=src.transform,
+                src_crs=src.crs,
+                dst_transform=dst_transform,
+                dst_crs=dst_crs,
+                resampling=Resampling.mode,
+            )
+
+    mapped = np.full((dst_height, dst_width), 255, dtype=np.uint8)
+    for esa_val, lw_val in ESA_TO_LANDWATCH.items():
+        mapped[esa_raw == esa_val] = lw_val
+
+    out_path = Path(output_label_tif)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(
+        out_path,
+        "w",
+        driver="GTiff",
+        height=dst_height,
+        width=dst_width,
+        count=1,
+        dtype="uint8",
+        crs=dst_crs,
+        transform=dst_transform,
+        nodata=255,
+        compress="deflate",
+    ) as dst:
+        dst.write(mapped, 1)
+    return str(out_path)
 
 
 def _suggest_weak_label(mean_ndvi: float, mean_ndbi: float, mean_mndwi: float) -> tuple[Optional[int], str]:
@@ -157,11 +236,12 @@ def extract_patches_for_labeling(
 
                 if ref_labels is not None:
                     sub_lbl = ref_labels[r : r + patch_size, c : c + patch_size]
-                    vals, counts = np.unique(sub_lbl[valid_mask], return_counts=True)
+                    valid_lbls = sub_lbl[valid_mask & (sub_lbl != 255)]
+                    vals, counts = np.unique(valid_lbls, return_counts=True)
                     if len(vals) > 0:
                         weak_id = int(vals[np.argmax(counts)])
                         weak_name = LANDCOVER_CLASSES.get(weak_id, "Unknown")
-                        label_source = "reference_raster_weak_label"
+                        label_source = "esa_worldcover_2021_weak_label"
                     else:
                         weak_id, weak_name = None, "Ambiguous"
                         label_source = "reference_raster_empty"

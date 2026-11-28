@@ -39,6 +39,7 @@ class TrainingConfig:
     patience: int = 6
     seed: int = 42
     use_amp: bool = True
+    use_class_weights: bool = True
     output_dir: str = "ml/checkpoints/vit_lahore_v1"
 
     def to_dict(self) -> dict[str, Any]:
@@ -106,7 +107,24 @@ def train_vit_from_scratch(
     train_loader = DataLoader(train_dataset, batch_size=cfg.batch_size, shuffle=True)
     val_loader = DataLoader(val_dataset, batch_size=cfg.batch_size, shuffle=False)
 
-    criterion = nn.CrossEntropyLoss()
+    class_weights = None
+    if cfg.use_class_weights and len(train_dataset) > 0:
+        if hasattr(train_dataset, "samples"):
+            labels_list = [
+                int(s["reviewed_label_id"] if s.get("reviewed_label_id") is not None else s["weak_label_id"])
+                for s in train_dataset.samples
+            ]
+        else:
+            labels_list = [int(train_dataset[i][1].item()) for i in range(len(train_dataset))]
+        counts = np.bincount(labels_list, minlength=v_cfg.num_labels).astype(np.float32)
+        valid_counts = counts > 0
+        weights = np.ones(v_cfg.num_labels, dtype=np.float32)
+        if np.any(valid_counts):
+            weights[valid_counts] = np.sqrt(counts[valid_counts].max() / counts[valid_counts])
+            weights = np.clip(weights, 1.0, 6.0)
+        class_weights = torch.tensor(weights, dtype=torch.float32, device=device)
+
+    criterion = nn.CrossEntropyLoss(weight=class_weights)
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=cfg.learning_rate, weight_decay=cfg.weight_decay
     )
