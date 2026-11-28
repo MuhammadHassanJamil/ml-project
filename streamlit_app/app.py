@@ -62,6 +62,20 @@ def cached_get(base_url: str, path: str, data_version: str) -> Any:
     return r.json()
 
 
+@st.cache_data(ttl=15, show_spinner=False)
+def cached_status(base_url: str, city_id: str) -> dict[str, Any]:
+    r = requests.get(f"{base_url}/api/system/pipeline-status?study_area_id={city_id}", timeout=10)
+    r.raise_for_status()
+    return r.json()
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def cached_inspect(base_url: str, path: str) -> Any:
+    r = requests.get(f"{base_url}{path}", timeout=65)
+    r.raise_for_status()
+    return r.json()
+
+
 def api_get(path: str, data_version: str = "0", timeout: int = 25) -> Any:
     if data_version != "uncached":
         return cached_get(st.session_state.backend_url, path, data_version)
@@ -74,6 +88,7 @@ def api_post(path: str, json_body: Optional[dict[str, Any]] = None, timeout: int
     r = requests.post(f"{st.session_state.backend_url}{path}", json=json_body, timeout=timeout)
     r.raise_for_status()
     cached_get.clear()
+    cached_status.clear()
     return r.json()
 
 
@@ -95,13 +110,15 @@ with st.sidebar:
         st.session_state.backend_url = new_url
         st.session_state.last_data_version = None
         cached_get.clear()
+        cached_status.clear()
+        cached_inspect.clear()
         st.rerun()
 
     city_id = st.text_input("Study Area ID", value="lahore_district")
 
     col_sb1, col_sb2 = st.columns(2)
     with col_sb1:
-        auto_poll = st.toggle("Auto-Sync", value=True, help="Auto-refresh when backend creates new files")
+        auto_poll = st.toggle("Auto-Sync", value=False, help="Poll backend every 20s for newly generated files")
     with col_sb2:
         if st.button("Sync Now", use_container_width=True):
             try:
@@ -112,7 +129,7 @@ with st.sidebar:
                 st.error(f"Sync failed: {exc}")
 
     try:
-        status = api_get(f"/api/system/pipeline-status?study_area_id={city_id}", data_version="uncached", timeout=10)
+        status = cached_status(st.session_state.backend_url, city_id)
         data_ver = str(status["data_version"])
         st.success(f"Backend Connected • v`{data_ver}`")
         st.caption(
@@ -144,12 +161,11 @@ with st.sidebar:
 
 # ---------------- Fetch Core Metadata (Cached by data_ver) ----------------
 try:
-    with st.spinner("Loading LandWatch AI workspace..."):
-        areas = api_get("/api/study-areas", data_ver)
-        current_area = next((a for a in areas if a["id"] == city_id), None)
-        years_info = api_get(f"/api/satellite/years?study_area_id={city_id}", data_ver)
-        changes = api_get(f"/api/change-detection?study_area_id={city_id}", data_ver)
-        model_perf = api_get("/api/models/performance", data_ver)
+    areas = api_get("/api/study-areas", data_ver)
+    current_area = next((a for a in areas if a["id"] == city_id), None)
+    years_info = api_get(f"/api/satellite/years?study_area_id={city_id}", data_ver)
+    changes = api_get(f"/api/change-detection?study_area_id={city_id}", data_ver)
+    model_perf = api_get("/api/models/performance", data_ver)
 except Exception as exc:
     st.error(f"Error fetching data from backend ({st.session_state.backend_url}): {exc}")
     st.stop()
@@ -321,7 +337,12 @@ elif page == "Map Explorer":
                     popup=f"{h['previous_class']} → {h['current_class']} ({h['lat']}, {h['lon']})",
                 ).add_to(m)
 
-        if st.session_state.last_clicked:
+        return m
+
+    fg_pin = None
+    if st.session_state.last_clicked:
+        fg_pin = folium.FeatureGroup(name="Inspected Point")
+        fg_pin.add_child(
             folium.CircleMarker(
                 location=st.session_state.last_clicked,
                 radius=7,
@@ -329,9 +350,8 @@ elif page == "Map Explorer":
                 fill=True,
                 fill_color="#34D399",
                 fill_opacity=0.9,
-            ).add_to(m)
-
-        return m
+            )
+        )
 
     compare_mode = st.checkbox("Side-by-Side Before / After Comparison")
     compare_year = None
@@ -344,15 +364,32 @@ elif page == "Map Explorer":
         m_col1, m_col2 = st.columns(2)
         with m_col1:
             st.caption(f"Baseline Year: {compare_year}")
-            st_folium(_build_map(compare_year), height=500, use_container_width=True, key="map_cmp", returned_objects=[])
+            st_folium(
+                _build_map(compare_year),
+                height=500,
+                use_container_width=True,
+                key="map_cmp",
+                feature_group_to_add=fg_pin,
+                returned_objects=[],
+            )
         with m_col2:
             st.caption(f"Primary Year: {sel_year}")
             map_out = st_folium(
-                _build_map(sel_year), height=500, use_container_width=True, key="map_pri", returned_objects=["last_clicked"]
+                _build_map(sel_year),
+                height=500,
+                use_container_width=True,
+                key="map_pri",
+                feature_group_to_add=fg_pin,
+                returned_objects=["last_clicked"],
             )
     else:
         map_out = st_folium(
-            _build_map(sel_year), height=540, use_container_width=True, key="map_single", returned_objects=["last_clicked"]
+            _build_map(sel_year),
+            height=540,
+            use_container_width=True,
+            key="map_single",
+            feature_group_to_add=fg_pin,
+            returned_objects=["last_clicked"],
         )
 
     if map_out and map_out.get("last_clicked"):
@@ -366,10 +403,9 @@ elif page == "Map Explorer":
         with st.spinner("Fetching Sentinel-2 true-color RGB crop from backend..."):
             try:
                 cmp_q = f"&compare_year={compare_year}" if compare_year else ""
-                insp = api_get(
-                    f"/api/layers/inspect?study_area_id={city_id}&lat={clat}&lon={clon}&year={sel_year}{cmp_q}",
-                    data_version="uncached",
-                    timeout=65,
+                insp = cached_inspect(
+                    st.session_state.backend_url,
+                    f"/api/layers/inspect?study_area_id={city_id}&lat={round(clat, 5)}&lon={round(clon, 5)}&year={sel_year}{cmp_q}",
                 )
                 items = [x for x in [insp.get("primary"), insp.get("comparison")] if x]
                 cols = st.columns(len(items))
@@ -595,20 +631,19 @@ elif page == "Backend Pipeline":
         st.caption("No satellite GeoTIFFs registered in backend DB yet.")
 
 
-# Non-blocking background auto-sync watcher at bottom of page
-@st.fragment(run_every=15 if auto_poll else None)
-def _watch_backend_pipeline() -> None:
-    if not auto_poll:
-        return
-    try:
-        pstat = api_get(f"/api/system/pipeline-status?study_area_id={city_id}", data_version="uncached", timeout=6)
-        ver = str(pstat.get("data_version"))
-        if st.session_state.last_data_version and ver != st.session_state.last_data_version:
-            st.session_state.last_data_version = ver
-            cached_get.clear()
-            st.rerun()
-    except Exception:
-        pass
+# Non-blocking background auto-sync watcher (runs only when Auto-Sync toggle is ON)
+if auto_poll:
+    @st.fragment(run_every=20)
+    def _watch_backend_pipeline() -> None:
+        try:
+            pstat = api_get(f"/api/system/pipeline-status?study_area_id={city_id}", data_version="uncached", timeout=6)
+            ver = str(pstat.get("data_version"))
+            if st.session_state.last_data_version and ver != st.session_state.last_data_version:
+                st.session_state.last_data_version = ver
+                cached_get.clear()
+                cached_status.clear()
+                st.rerun()
+        except Exception:
+            pass
 
-
-_watch_backend_pipeline()
+    _watch_backend_pipeline()
