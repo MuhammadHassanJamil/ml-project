@@ -72,6 +72,7 @@ class PatchRecord:
     weak_label_id: Optional[int]
     weak_label_name: Optional[str]
     label_source: str
+    label_purity: float = 1.0
     reviewed_label_id: Optional[int] = None
     review_status: str = "pending"  # pending | approved | corrected | excluded
     reviewer_notes: str = ""
@@ -239,14 +240,18 @@ def extract_patches_for_labeling(
                     valid_lbls = sub_lbl[valid_mask & (sub_lbl != 255)]
                     vals, counts = np.unique(valid_lbls, return_counts=True)
                     if len(vals) > 0:
-                        weak_id = int(vals[np.argmax(counts)])
+                        best_pos = int(np.argmax(counts))
+                        weak_id = int(vals[best_pos])
                         weak_name = LANDCOVER_CLASSES.get(weak_id, "Unknown")
+                        label_purity = float(counts[best_pos] / max(len(valid_lbls), 1))
                         label_source = "esa_worldcover_2021_weak_label"
                     else:
                         weak_id, weak_name = None, "Ambiguous"
+                        label_purity = 0.0
                         label_source = "reference_raster_empty"
                 else:
                     weak_id, weak_name = _suggest_weak_label(m_ndvi, m_ndbi, m_mndwi)
+                    label_purity = 1.0
                     label_source = "spectral_heuristic_weak_label"
 
                 row_idx = r // stride
@@ -275,6 +280,7 @@ def extract_patches_for_labeling(
                         weak_label_id=weak_id,
                         weak_label_name=weak_name,
                         label_source=label_source,
+                        label_purity=round(label_purity, 4),
                         patch_file=str(patch_file),
                     )
                 )

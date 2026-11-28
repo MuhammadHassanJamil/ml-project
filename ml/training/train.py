@@ -11,6 +11,7 @@ Features:
 from __future__ import annotations
 
 import json
+import math
 import random
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
@@ -36,6 +37,9 @@ class TrainingConfig:
     batch_size: int = 16
     learning_rate: float = 3e-4
     weight_decay: float = 1e-2
+    warmup_epochs: int = 5
+    label_smoothing: float = 0.05
+    max_class_weight: float = 3.5
     patience: int = 6
     seed: int = 42
     use_amp: bool = True
@@ -121,14 +125,21 @@ def train_vit_from_scratch(
         weights = np.ones(v_cfg.num_labels, dtype=np.float32)
         if np.any(valid_counts):
             weights[valid_counts] = np.sqrt(counts[valid_counts].max() / counts[valid_counts])
-            weights = np.clip(weights, 1.0, 6.0)
+            weights = np.clip(weights, 1.0, cfg.max_class_weight)
         class_weights = torch.tensor(weights, dtype=torch.float32, device=device)
 
-    criterion = nn.CrossEntropyLoss(weight=class_weights)
+    criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=cfg.label_smoothing)
     optimizer = torch.optim.AdamW(
         model.parameters(), lr=cfg.learning_rate, weight_decay=cfg.weight_decay
     )
-    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(cfg.epochs, 1))
+
+    def _lr_lambda(epoch_idx: int) -> float:
+        if cfg.warmup_epochs > 0 and epoch_idx < cfg.warmup_epochs:
+            return float(epoch_idx + 1) / float(cfg.warmup_epochs)
+        progress = float(epoch_idx - cfg.warmup_epochs) / float(max(cfg.epochs - cfg.warmup_epochs, 1))
+        return max(0.05, 0.5 * (1.0 + math.cos(math.pi * progress)))
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=_lr_lambda)
     use_cuda_amp = cfg.use_amp and device.type == "cuda"
     scaler = torch.amp.GradScaler("cuda", enabled=use_cuda_amp)
 

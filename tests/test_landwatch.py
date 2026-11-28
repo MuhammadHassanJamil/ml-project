@@ -283,12 +283,13 @@ def test_patch_extraction_vit_training_and_inference_e2e(tmp_path: Path) -> None
     all_samples = splits["train"] + splits["val"] + splits["test"]
     assert len(all_samples) >= 3
 
-    ds = SentinelPatchDataset(all_samples, augment=True)
+    ds = SentinelPatchDataset(all_samples, augment=True, expected_channels=9)
+    assert ds[0][0].shape == (9, 64, 64)
     v_cfg = LandCoverViTSettings(
-        image_size=64, patch_size=16, num_channels=6, hidden_size=48, num_hidden_layers=2, num_attention_heads=2, intermediate_size=96
+        image_size=64, patch_size=16, num_channels=9, hidden_size=48, num_hidden_layers=2, num_attention_heads=2, intermediate_size=96
     )
     t_cfg = TrainingConfig(
-        epochs=2, batch_size=2, patience=2, use_amp=False, output_dir=str(tmp_path / "ckpt")
+        epochs=2, batch_size=2, warmup_epochs=1, patience=2, use_amp=False, output_dir=str(tmp_path / "ckpt")
     )
     summary = train_vit_from_scratch(ds, ds, ds, vit_settings=v_cfg, train_cfg=t_cfg)
     assert summary["pretrained_weights_used"] is False
@@ -300,8 +301,10 @@ def test_patch_extraction_vit_training_and_inference_e2e(tmp_path: Path) -> None
         output_class_tif=tmp_path / "pred_cls.tif",
         output_conf_tif=tmp_path / "pred_conf.tif",
         tile_size=64,
+        stride=32,
+        use_tta=True,
     )
-    assert inf_res["tiles_classified"] == 4
+    assert inf_res["tiles_classified"] >= 4
     assert Path(inf_res["class_raster"]).exists()
 
 

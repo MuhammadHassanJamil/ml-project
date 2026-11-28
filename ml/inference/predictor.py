@@ -1,21 +1,20 @@
 """Tiled raster inference for LandWatch AI.
 
-Produces:
-- Land-cover classification GeoTIFF (uint8 class IDs 0..4, nodata=255)
-- Classification confidence GeoTIFF (float32 max softmax probability 0.0..1.0)
+Supports overlapping sliding-window probability accumulation and flip TTA,
+producing smoother, better-calibrated land-cover and confidence GeoTIFFs.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import numpy as np
 import rasterio
 import torch
 from transformers import ViTForImageClassification
 
+from ml.training.dataset import prepare_patch_tensor
 from ml.training.train import get_device
 
 
@@ -25,14 +24,18 @@ def classify_raster_with_vit(
     output_class_tif: str | Path,
     output_conf_tif: str | Path,
     tile_size: int = 64,
-    batch_size: int = 16,
+    stride: Optional[int] = None,
+    batch_size: int = 64,
+    use_tta: bool = False,
     nodata_class: int = 255,
 ) -> dict[str, Any]:
-    """Run ViT classification over a multi-band Sentinel-2 GeoTIFF in non-overlapping tiles."""
+    """Run ViT classification over a multi-band Sentinel-2 GeoTIFF."""
     device = get_device()
     model = ViTForImageClassification.from_pretrained(model_dir).to(device)
     model.eval()
     expected_channels = int(model.config.num_channels)
+    num_labels = int(model.config.num_labels)
+    step = stride if stride is not None else tile_size
 
     with rasterio.open(raster_path) as src:
         data = src.read()  # (C, H, W)
@@ -40,42 +43,69 @@ def classify_raster_with_vit(
         meta = src.meta.copy()
         _, height, width = data.shape
 
-    class_map = np.full((height, width), nodata_class, dtype=np.uint8)
-    conf_map = np.zeros((height, width), dtype=np.float32)
+    if nodata is not None and not np.isnan(nodata):
+        valid_global = (data[0] != nodata) & (~np.isnan(data[0]))
+    else:
+        valid_global = ~np.isnan(data[0])
+
+    prob_accum = np.zeros((num_labels, height, width), dtype=np.float32)
+    weight_accum = np.zeros((height, width), dtype=np.float32)
 
     coords: list[tuple[int, int]] = []
     patches: list[np.ndarray] = []
 
-    for r in range(0, height, tile_size):
-        for c in range(0, width, tile_size):
-            r_end = min(r + tile_size, height)
+    row_starts = list(range(0, max(1, height - tile_size + 1), step))
+    if row_starts[-1] + tile_size < height:
+        row_starts.append(max(0, height - tile_size))
+    col_starts = list(range(0, max(1, width - tile_size + 1), step))
+    if col_starts[-1] + tile_size < width:
+        col_starts.append(max(0, width - tile_size))
+
+    for r in row_starts:
+        r_end = min(r + tile_size, height)
+        for c in col_starts:
             c_end = min(c + tile_size, width)
-            sub = data[:expected_channels, r:r_end, c:c_end]
-            if nodata is not None and not np.isnan(nodata):
-                valid = (sub[0] != nodata) & (~np.isnan(sub[0]))
-            else:
-                valid = ~np.isnan(sub[0])
-            if np.mean(valid) < 0.1:
+            if np.mean(valid_global[r:r_end, c:c_end]) < 0.1:
                 continue
 
-            padded = np.zeros((expected_channels, tile_size, tile_size), dtype=np.float32)
-            padded[:, : r_end - r, : c_end - c] = np.clip(np.nan_to_num(sub, nan=0.0), 0.0, 1.0)
-            patches.append(padded)
+            sub = data[:, r:r_end, c:c_end]
+            feat = prepare_patch_tensor(sub, expected_channels=expected_channels)
+            if feat.shape[1] < tile_size or feat.shape[2] < tile_size:
+                padded = np.zeros((expected_channels, tile_size, tile_size), dtype=np.float32)
+                padded[:, : r_end - r, : c_end - c] = feat
+                feat = padded
+
+            patches.append(feat)
             coords.append((r, c))
 
     with torch.no_grad():
         for i in range(0, len(patches), batch_size):
             batch_np = np.stack(patches[i : i + batch_size], axis=0)
             batch_t = torch.from_numpy(batch_np).to(device)
-            logits = model(pixel_values=batch_t).logits
-            probs = torch.softmax(logits, dim=-1)
-            max_probs, pred_ids = torch.max(probs, dim=-1)
+            probs = torch.softmax(model(pixel_values=batch_t).logits, dim=-1)
 
+            if use_tta:
+                probs_flip = torch.softmax(
+                    model(pixel_values=torch.flip(batch_t, dims=[3])).logits, dim=-1
+                )
+                probs = 0.5 * (probs + probs_flip)
+
+            probs_np = probs.cpu().numpy()
             for idx, (r, c) in enumerate(coords[i : i + batch_size]):
                 r_end = min(r + tile_size, height)
                 c_end = min(c + tile_size, width)
-                class_map[r:r_end, c:c_end] = int(pred_ids[idx].item())
-                conf_map[r:r_end, c:c_end] = float(max_probs[idx].item())
+                prob_accum[:, r:r_end, c:c_end] += probs_np[idx][:, None, None]
+                weight_accum[r:r_end, c:c_end] += 1.0
+
+    class_map = np.full((height, width), nodata_class, dtype=np.uint8)
+    conf_map = np.zeros((height, width), dtype=np.float32)
+
+    covered = (weight_accum > 0) & valid_global
+    if np.any(covered):
+        avg_probs = np.zeros_like(prob_accum)
+        avg_probs[:, covered] = prob_accum[:, covered] / weight_accum[covered]
+        class_map[covered] = np.argmax(avg_probs[:, covered], axis=0).astype(np.uint8)
+        conf_map[covered] = np.max(avg_probs[:, covered], axis=0).astype(np.float32)
 
     out_cls = Path(output_class_tif)
     out_cls.parent.mkdir(parents=True, exist_ok=True)
@@ -95,5 +125,7 @@ def classify_raster_with_vit(
         "class_raster": str(out_cls),
         "confidence_raster": str(out_cnf),
         "tiles_classified": len(coords),
-        "mean_confidence": round(float(np.mean(conf_map[class_map != nodata_class])) if np.any(class_map != nodata_class) else 0.0, 4),
+        "mean_confidence": round(
+            float(np.mean(conf_map[covered])) if np.any(covered) else 0.0, 4
+        ),
     }
