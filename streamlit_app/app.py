@@ -38,13 +38,36 @@ st.markdown(
 )
 
 
+HF_BACKEND_DISCOVERY_URL = (
+    "https://huggingface.co/datasets/MHASSAN178/landwatch-lahore-s2/raw/main/backend_url.json"
+)
+
+
+def _fetch_colab_published_url() -> Optional[str]:
+    try:
+        r = requests.get(HF_BACKEND_DISCOVERY_URL, timeout=5)
+        if r.status_code == 200:
+            url = str(r.json().get("backend_url", "")).strip().rstrip("/")
+            if url.startswith("http"):
+                return url
+    except Exception:
+        pass
+    return None
+
+
 def _default_backend_url() -> str:
     try:
         if "BACKEND_URL" in st.secrets:
             return str(st.secrets["BACKEND_URL"]).rstrip("/")
     except Exception:
         pass
-    return os.getenv("LANDWATCH_BACKEND_URL", "http://127.0.0.1:8000").rstrip("/")
+    env_url = os.getenv("LANDWATCH_BACKEND_URL", "").strip().rstrip("/")
+    if env_url:
+        return env_url
+    discovered = _fetch_colab_published_url()
+    if discovered:
+        return discovered
+    return "http://127.0.0.1:8000"
 
 
 if "backend_url" not in st.session_state:
@@ -113,6 +136,18 @@ with st.sidebar:
         cached_status.clear()
         cached_inspect.clear()
         st.rerun()
+
+    if st.button("Detect Latest Colab URL", use_container_width=True):
+        found = _fetch_colab_published_url()
+        if found:
+            st.session_state.backend_url = found
+            st.session_state.last_data_version = None
+            cached_get.clear()
+            cached_status.clear()
+            cached_inspect.clear()
+            st.rerun()
+        else:
+            st.warning("No published Colab URL found yet.")
 
     city_id = st.text_input("Study Area ID", value="lahore_district")
 
