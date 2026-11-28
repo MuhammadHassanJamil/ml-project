@@ -258,7 +258,9 @@ def extract_patches_for_labeling(
                 col_idx = c // stride
                 block_id, split = _assign_spatial_split(row_idx, col_idx)
                 patch_id = f"{year}_r{r:04d}_c{c:04d}"
-                patch_file = patches_dir / f"{patch_id}.npy"
+                block_dir = patches_dir / block_id
+                block_dir.mkdir(parents=True, exist_ok=True)
+                patch_file = block_dir / f"{patch_id}.npy"
                 np.save(patch_file, np.nan_to_num(patch, nan=0.0).astype(np.float32))
 
                 records.append(
