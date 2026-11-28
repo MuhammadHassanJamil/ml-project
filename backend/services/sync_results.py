@@ -6,6 +6,7 @@ Never fabricates metrics or rasters: only reads files that actually exist under
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -31,6 +32,43 @@ from geospatial.preprocessing.raster_utils import inspect_raster_coverage
 from ml.models.vit_landcover import ID2LABEL
 
 settings = get_settings()
+_LAST_FINGERPRINT_BY_AREA: dict[str, str] = {}
+
+
+def compute_outputs_fingerprint() -> str:
+    """Compute a fast deterministic hash of pipeline output files on disk."""
+    entries: list[str] = []
+    patterns = [
+        (Path(settings.DATA_DIR) / "satellite", "*.tif"),
+        (Path(settings.DATA_DIR) / "processed", "*.tif"),
+        (Path(settings.CHECKPOINTS_DIR), "*/training_summary.json"),
+        (Path(settings.REPORTS_DIR), "*.pdf"),
+    ]
+    for root, pat in patterns:
+        if not root.exists():
+            continue
+        for p in sorted(root.glob(pat)):
+            try:
+                st = p.stat()
+                entries.append(f"{p.as_posix()}:{st.st_size}:{int(st.st_mtime)}")
+            except OSError:
+                continue
+    raw = "|".join(entries).encode("utf-8")
+    return hashlib.sha1(raw).hexdigest()[:12]
+
+
+def auto_sync_if_changed(
+    db: Session,
+    study_area_id: str = "lahore_district",
+) -> dict[str, Any]:
+    """Automatically sync newly created/updated files on disk into the database."""
+    fp = compute_outputs_fingerprint()
+    prev = _LAST_FINGERPRINT_BY_AREA.get(study_area_id)
+    if prev == fp:
+        return {"synced": False, "data_version": fp}
+    res = sync_local_outputs(db, study_area_id=study_area_id, force_refresh=(prev is not None))
+    _LAST_FINGERPRINT_BY_AREA[study_area_id] = fp
+    return {"synced": True, "data_version": fp, **res}
 
 
 def _compute_class_areas_from_raster(class_tif: Path) -> dict[str, float]:

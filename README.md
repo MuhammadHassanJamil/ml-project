@@ -49,6 +49,18 @@ pytest -v
 
 ---
 
+## Deploying Frontend to Streamlit Cloud + Backend on Google Colab
+
+1. **Start the Colab Backend Server:**
+   - Open `notebooks/03_colab_backend_server.ipynb` in Google Colab (with **T4 GPU**).
+   - Run all cells; Cell 4 starts FastAPI + Cloudflare Tunnel and prints a public URL like `https://xxxx.trycloudflare.com`.
+2. **Deploy the Streamlit Frontend (`share.streamlit.io`):**
+   - Select repository `MuhammadHassanJamil/ml-project`, branch `main`, and main file path **`streamlit_app/app.py`** (uses lightweight `streamlit_app/requirements.txt`).
+   - Optionally set `BACKEND_URL = "https://xxxx.trycloudflare.com"` in Streamlit App Secrets, or paste the Colab URL directly in the Streamlit sidebar.
+   - Whenever the backend generates new classifications, change-detection runs, or PDF reports, the backend auto-syncs (`GET /api/system/pipeline-status`) and Streamlit refreshes automatically.
+
+---
+
 ## Acquiring Real Sentinel-2 Imagery
 
 1. **Google Earth Engine (Recommended)**:

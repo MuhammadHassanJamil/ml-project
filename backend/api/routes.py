@@ -33,7 +33,12 @@ from backend.services.raster_render import (
     render_categorical_raster_png,
 )
 from backend.services.report_service import generate_urban_expansion_pdf
-from backend.services.sync_results import sync_local_outputs
+from backend.services.sync_results import (
+    _compute_class_areas_from_raster,
+    auto_sync_if_changed,
+    compute_outputs_fingerprint,
+    sync_local_outputs,
+)
 from geospatial.acquisition.copernicus_pipeline import acquire_sentinel2_composite_stac
 from geospatial.acquisition.gee_pipeline import GEECredentialsError, acquire_sentinel2_composite_gee
 from geospatial.boundaries.boundary_manager import get_city_config
@@ -91,11 +96,13 @@ class STACAcquireRequest(BaseModel):
 @router.get("/health")
 def health_check(db: Session = Depends(get_db)) -> dict[str, Any]:
     areas_count = db.query(StudyArea).count()
+    sync_info = auto_sync_if_changed(db, study_area_id=settings.DEFAULT_STUDY_AREA)
     return {
         "status": "ok",
         "app": settings.APP_NAME,
         "database_backend": "postgis" if settings.is_postgis else "sqlite",
         "study_areas_loaded": areas_count,
+        "data_version": sync_info.get("data_version", compute_outputs_fingerprint()),
     }
 
 
@@ -106,7 +113,27 @@ def sync_outputs_endpoint(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Scan local data/processed, ml/checkpoints, data/satellite, and reports into DB."""
-    return sync_local_outputs(db, study_area_id=study_area_id, force_refresh=force_refresh)
+    res = sync_local_outputs(db, study_area_id=study_area_id, force_refresh=force_refresh)
+    res["data_version"] = compute_outputs_fingerprint()
+    return res
+
+
+@router.get("/system/pipeline-status")
+def get_pipeline_status(
+    study_area_id: str = "lahore_district", db: Session = Depends(get_db)
+) -> dict[str, Any]:
+    """Auto-sync newly created files on disk and return current live data_version & counts."""
+    sync_info = auto_sync_if_changed(db, study_area_id=study_area_id)
+    return {
+        "study_area_id": study_area_id,
+        "data_version": sync_info["data_version"],
+        "auto_synced": sync_info["synced"],
+        "satellite_count": db.query(SatelliteImage).filter(SatelliteImage.study_area_id == study_area_id).count(),
+        "classification_count": db.query(LandCoverClassification).filter(LandCoverClassification.study_area_id == study_area_id).count(),
+        "change_detection_count": db.query(ChangeDetectionResult).filter(ChangeDetectionResult.study_area_id == study_area_id).count(),
+        "model_evaluation_count": db.query(ModelEvaluation).count(),
+        "report_count": db.query(Report).filter(Report.study_area_id == study_area_id).count(),
+    }
 
 
 @router.get("/study-areas")
@@ -147,6 +174,7 @@ def get_study_area_boundary(city_id: str, db: Session = Depends(get_db)) -> dict
 def get_available_years(
     study_area_id: str = "lahore_district", db: Session = Depends(get_db)
 ) -> dict[str, Any]:
+    auto_sync_if_changed(db, study_area_id=study_area_id)
     city = get_city_config(study_area_id, settings.CITIES_CONFIG_PATH)
     target_years = city.get("target_years", [2018, 2020, 2023, 2025, 2026])
     images = (
@@ -184,6 +212,7 @@ def get_available_years(
 def get_satellite_metadata(
     study_area_id: str = "lahore_district", db: Session = Depends(get_db)
 ) -> list[dict[str, Any]]:
+    auto_sync_if_changed(db, study_area_id=study_area_id)
     images = (
         db.query(SatelliteImage)
         .filter(SatelliteImage.study_area_id == study_area_id)
@@ -310,6 +339,7 @@ def get_landcover_stats(
     year: Optional[int] = None,
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    auto_sync_if_changed(db, study_area_id=study_area_id)
     q = db.query(LandCoverClassification).filter(
         LandCoverClassification.study_area_id == study_area_id
     )
@@ -359,22 +389,29 @@ def run_classification(req: ClassifyRequest, db: Session = Depends(get_db)) -> d
     cls_tif = out_dir / f"{req.study_area_id}_{req.year}_landcover.tif"
     cnf_tif = out_dir / f"{req.study_area_id}_{req.year}_confidence.tif"
 
+    tile_sz = int((mv.vit_config_json or {}).get("image_size", 16))
     res = classify_raster_with_vit(
         raster_path=sat.file_path,
         model_dir=mv.checkpoint_path,
         output_class_tif=cls_tif,
         output_conf_tif=cnf_tif,
+        tile_size=tile_sz,
+        stride=max(1, tile_sz // 2),
+        batch_size=128,
+        use_tta=True,
     )
+    (out_dir / f"{req.study_area_id}_{req.year}_landcover.png").unlink(missing_ok=True)
+    areas = _compute_class_areas_from_raster(cls_tif)
 
     lc = LandCoverClassification(
         study_area_id=req.study_area_id,
         year=req.year,
         satellite_image_id=sat.id,
         model_version_id=mv.id,
-        class_areas_km2_json={},
+        class_areas_km2_json=areas,
         class_raster_path=str(cls_tif),
         confidence_raster_path=str(cnf_tif),
-        config_json={"mean_confidence": res["mean_confidence"]},
+        config_json={"mean_confidence": res["mean_confidence"], "tile_size": tile_sz},
     )
     db.add(lc)
     db.commit()
@@ -398,6 +435,7 @@ def get_change_detection_results(
     year_t2: Optional[int] = None,
     db: Session = Depends(get_db),
 ) -> list[dict[str, Any]]:
+    auto_sync_if_changed(db, study_area_id=study_area_id)
     q = db.query(ChangeDetectionResult).filter(
         ChangeDetectionResult.study_area_id == study_area_id
     )
@@ -491,6 +529,7 @@ def run_change_detection_endpoint(
 def get_landcover_layer_overlay(
     year: int, study_area_id: str = "lahore_district", db: Session = Depends(get_db)
 ) -> dict[str, Any]:
+    auto_sync_if_changed(db, study_area_id=study_area_id)
     lc = (
         db.query(LandCoverClassification)
         .filter(
@@ -519,6 +558,7 @@ def get_change_layer_overlay(
     study_area_id: str = "lahore_district",
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    auto_sync_if_changed(db, study_area_id=study_area_id)
     cd = (
         db.query(ChangeDetectionResult)
         .filter(
@@ -607,6 +647,7 @@ def inspect_map_point(
 
 @router.get("/models/performance")
 def get_model_performance(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    auto_sync_if_changed(db, study_area_id=settings.DEFAULT_STUDY_AREA)
     evals = db.query(ModelEvaluation).order_by(ModelEvaluation.id.desc()).all()
     results = []
     for ev in evals:
@@ -713,6 +754,7 @@ def generate_report_endpoint(req: ReportRequest, db: Session = Depends(get_db)) 
 def list_reports(
     study_area_id: str = "lahore_district", db: Session = Depends(get_db)
 ) -> list[dict[str, Any]]:
+    auto_sync_if_changed(db, study_area_id=study_area_id)
     rows = (
         db.query(Report)
         .filter(Report.study_area_id == study_area_id)
