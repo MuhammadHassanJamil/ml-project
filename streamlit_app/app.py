@@ -39,7 +39,7 @@ st.markdown(
 
 
 HF_BACKEND_DISCOVERY_URL = (
-    "https://huggingface.co/datasets/MHASSAN178/landwatch-lahore-s2/raw/main/backend_url.json"
+    "https://huggingface.co/datasets/MHASSAN178/landwatch-lahore-s2/resolve/main/backend_url.json"
 )
 
 
