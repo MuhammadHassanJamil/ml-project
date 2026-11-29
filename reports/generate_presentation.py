@@ -150,24 +150,24 @@ def build_pptx(out_path: Path) -> Path:
     # Left Column Cards (Specs)
     specs = [
         (
-            "Dataset & Study Area",
-            "Sentinel-2 L2A (COPERNICUS/S2_SR_HARMONIZED, Oct–Nov 2018–2026) over Lahore District (1,675.57 km², EPSG:4326/32643) + ESA WorldCover 10m (2021) weak reference; 16×16 tiles (320m); 5 classes; spatial test set = 4,914 samples."
+            "Dataset",
+            "Sentinel-2 satellite imagery (2018–2026) of Lahore District (1,675.57 km²) with ESA WorldCover labels across 5 classes (Built-up, Agriculture, Vegetation, Bare land, Water); 4,914 spatial test patches."
         ),
         (
             "Input & Output",
-            "Input: (9, 16, 16) tensor — 6 Sentinel-2 bands (B2, B3, B4, B8, B11, B12) + 3 rescaled indices (NDVI, NDBI, MNDWI) in [0, 1]. Output: 5-class probabilities, softmax confidence raster, 5×5 transition matrix (km²), & PDF report."
+            "Input: 16×16 pixel patches with 9 channels (6 satellite bands + NDVI, NDBI, MNDWI indices). Output: 5-class land-cover map, urban expansion stats (km²), and PDF report."
         ),
         (
-            "Algorithm & Model Comparison",
-            "ViTForImageClassification trained FROM SCRATCH (1,812,101 params, patch=4, dim=192, 4 layers, 3 heads, intermediate=768): (1) 6-ch 64×64 spectral rules (139 tiles, 0 Water), (2) 6-ch 16×16 WorldCover (74.07% Acc / 0.5469 F1), (3) Best 9-ch 16×16 + Purity + TTA (83.64% Acc / 0.6264 F1)."
+            "Algorithms & Best Model",
+            "Compared 3 Vision Transformer (ViT, 1.81M params) setups trained from scratch: 6-Ch 64×64 Rules, 6-Ch 16×16 Baseline (74.07%), and Best: 9-Ch 16×16 ViT + Purity Filter + TTA (83.64%)."
         ),
         (
             "Training Regime",
-            "AdamW (lr=5e-4, weight_decay=0.01), 5-epoch linear warmup + cosine decay, label_smoothing=0.05, inverse-sqrt class weights (max=3.5), flips + 90° rotations, batch_size=64, AMP (Colab T4 GPU), early stopping (patience=10, best epoch 19/29), train label_purity ≥ 0.68."
+            "AdamW optimizer (lr=0.0005), 5-epoch warmup + cosine decay, batch size 64, weighted cross-entropy for class imbalance, flip/rotation augmentation, and early stopping (best epoch 19/29)."
         ),
         (
             "Evaluation Methodology & Measures",
-            "Spatial-block train/val/test split (prevents neighboring tile leakage); Accuracy (83.64%), Macro Precision (64.52%), Macro Recall (61.57%), Macro F1 (62.64%), Confusion Matrix, & Confidence-thresholded (≥0.55) Change Detection."
+            "Spatial-block Train/Validation/Test split (prevents location leakage); measured with Test Accuracy (83.64%), Macro Precision (64.52%), Macro Recall (61.57%), Macro F1 (62.64%), and Confusion Matrix."
         ),
     ]
 
@@ -175,7 +175,7 @@ def build_pptx(out_path: Path) -> Path:
     for title_txt, desc_txt in specs:
         _add_rect(s2, 0.55, cy, 8.2, 1.12, WHITE, BORDER)
         _add_rect(s2, 0.55, cy, 0.09, 1.12, BLUE, rounded=False)
-        _add_label_value(s2, 0.72, cy + 0.08, 7.9, 0.98, title_txt, desc_txt, font_size=10.5)
+        _add_label_value(s2, 0.72, cy + 0.1, 7.9, 0.94, title_txt, desc_txt, font_size=11)
         cy += 1.22
 
     # Right Column (Best Results Card)
@@ -188,10 +188,10 @@ def build_pptx(out_path: Path) -> Path:
     _add_text(s2, 9.3, 2.34, 3.18, 0.4, "83.64% Test Accuracy", 18, True, NAVY, PP_ALIGN.CENTER)
 
     kpis = [
-        ("0.6264", "Macro F1 Score (Built-up 0.860 / Agri 0.898)"),
-        ("7.26 MB", "Checkpoint Size (1.81M Parameters)"),
+        ("0.6264", "Macro F1 (Built-up: 0.860, Agri: 0.898)"),
+        ("7.26 MB", "Model Size (1.81M Parameters)"),
         ("534.86 km²", "2026 Built-up Area (31.57% of Lahore)"),
-        ("26.76 km²", "Newly Built-up 2018→2026 (SW: 14.90 km²)"),
+        ("26.76 km²", "New Urban Growth 2018–2026 (SW: 14.90 km²)"),
     ]
     ky = 2.98
     for big, sub in kpis:
@@ -350,11 +350,11 @@ def build_pdf(out_path: Path) -> Path:
     c.drawString(0.55 * inch, H - 0.92 * inch, "LandWatch AI - Lahore District Urban Expansion & Land-Cover System")
 
     specs = [
-        ("Dataset & Study Area:", "Sentinel-2 L2A (COPERNICUS/S2_SR_HARMONIZED, Oct-Nov 2018-2026) over Lahore District (1,675.57 km2, EPSG:4326/32643) + ESA WorldCover 10m (2021) weak labels; 16x16 tiles (320m); 5 classes; spatial test set = 4,914 samples."),
-        ("Input & Output:", "Input: (9, 16, 16) tensor - 6 Sentinel-2 bands (B2, B3, B4, B8, B11, B12) + 3 rescaled indices (NDVI, NDBI, MNDWI) in [0, 1]. Output: 5-class probabilities, confidence raster, 5x5 transition matrix (km2), & PDF report."),
-        ("Algorithm & Comparison:", "ViTForImageClassification trained FROM SCRATCH (1.81M params, patch=4, dim=192, 4 layers, 3 heads): (1) 6-ch 64x64 spectral rules (139 tiles, 0 Water), (2) 6-ch 16x16 WorldCover (74.07% Acc / 0.5469 F1), (3) Best 9-ch 16x16 + Purity + TTA (83.64% Acc / 0.6264 F1)."),
-        ("Training Regime:", "AdamW (lr=5e-4, wd=0.01), 5-epoch linear warmup + cosine decay, label_smoothing=0.05, inverse-sqrt class weights (max=3.5), flips + 90-deg rotations, batch=64, AMP (Colab T4), early stopping (patience=10, best epoch 19/29), train purity >= 0.68."),
-        ("Evaluation & Measures:", "Spatial-block train/val/test split (no tile leakage); Accuracy (83.64%), Macro Precision (64.52%), Macro Recall (61.57%), Macro F1 (62.64%), Confusion Matrix, & Confidence-thresholded (>=0.55) Change Detection."),
+        ("Dataset:", "Sentinel-2 satellite imagery (2018-2026) of Lahore District (1,675.57 km2) with ESA WorldCover labels across 5 classes (Built-up, Agriculture, Vegetation, Bare land, Water); 4,914 spatial test patches."),
+        ("Input & Output:", "Input: 16x16 pixel patches with 9 channels (6 satellite bands + NDVI, NDBI, MNDWI indices). Output: 5-class land-cover map, urban expansion stats (km2), and PDF report."),
+        ("Algorithms & Best Model:", "Compared 3 Vision Transformer (ViT, 1.81M params) setups trained from scratch: 6-Ch 64x64 Rules, 6-Ch 16x16 Baseline (74.07%), and Best: 9-Ch 16x16 ViT + Purity Filter + TTA (83.64%)."),
+        ("Training Regime:", "AdamW optimizer (lr=0.0005), 5-epoch warmup + cosine decay, batch size 64, weighted cross-entropy for class imbalance, flip/rotation augmentation, and early stopping (best epoch 19/29)."),
+        ("Evaluation Methodology & Measures:", "Spatial-block Train/Validation/Test split (prevents location leakage); measured with Test Accuracy (83.64%), Macro Precision (64.52%), Macro Recall (61.57%), Macro F1 (62.64%), and Confusion Matrix."),
     ]
     cy_top = H - 1.15 * inch
     for k, v in specs:
@@ -364,7 +364,10 @@ def build_pdf(out_path: Path) -> Path:
         c.roundRect(0.55 * inch, cy_top - box_h, 8.2 * inch, box_h, 6, fill=1, stroke=1)
         c.setFillColor(rl_colors.HexColor("#1D4ED8"))
         c.rect(0.55 * inch, cy_top - box_h, 0.08 * inch, box_h, fill=1, stroke=0)
-        _draw_wrapped(0.75 * inch, cy_top - 0.24 * inch, 7.8 * inch, f"{k} {v}", font="Helvetica", size=9.8, leading=13.5)
+        c.setFont("Helvetica-Bold", 10.5)
+        c.setFillColor(rl_colors.HexColor("#1D4ED8"))
+        c.drawString(0.75 * inch, cy_top - 0.24 * inch, k)
+        _draw_wrapped(0.75 * inch, cy_top - 0.45 * inch, 7.8 * inch, v, font="Helvetica", size=9.8, leading=13.5)
         cy_top -= 1.22 * inch
 
     # Right KPI Panel
@@ -388,10 +391,10 @@ def build_pdf(out_path: Path) -> Path:
     c.drawCentredString(10.89 * inch, 4.88 * inch, "83.64% Test Accuracy")
 
     kpis = [
-        ("0.6264", "Macro F1 (Built-up 0.860 / Agri 0.898)"),
-        ("7.26 MB", "Checkpoint Size (1.81M Parameters)"),
-        ("534.86 km2", "2026 Built-up (31.57% of Lahore)"),
-        ("26.76 km2", "Newly Built-up 2018-2026 (SW: 14.90 km2)"),
+        ("0.6264", "Macro F1 (Built-up: 0.860, Agri: 0.898)"),
+        ("7.26 MB", "Model Size (1.81M Parameters)"),
+        ("534.86 km2", "2026 Built-up Area (31.57% of Lahore)"),
+        ("26.76 km2", "New Urban Growth 2018-2026 (SW: 14.90 km2)"),
     ]
     ky = 3.55 * inch
     for big, sub in kpis:
