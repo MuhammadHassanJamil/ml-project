@@ -212,7 +212,7 @@ def build_pptx(out_path: Path) -> Path:
     _add_text(s3, 0.78, 0.98, 3.0, 0.3, "Course Feedback", 13, True, BLUE)
     _add_text(
         s3, 0.78, 1.3, 11.8, 0.65,
-        "Overall, this course was a transformative hands-on journey that built my confidence to engineer complete, scientifically grounded AI systems from data acquisition to live cloud deployment. Jazak Allah Khair.",
+        "Overall, the Machine Learning Fundamentals (MLF) course gave me a solid foundation in core ML principles and built my confidence to design and evaluate a complete end-to-end project. Jazak Allah Khair.",
         12.5, False, NAVY,
     )
 
@@ -222,9 +222,9 @@ def build_pptx(out_path: Path) -> Path:
             BLUE,
             BLUE_SOFT,
             [
-                "1. Processing multi-spectral Sentinel-2 imagery and enforcing spatial-block splits to prevent geospatial leakage.",
-                "2. Training a Vision Transformer from scratch, engineering spectral index channels, and tuning class weights & TTA.",
-                "3. Deploying a decoupled Colab GPU + FastAPI backend connected live to Streamlit Cloud & Hugging Face Hub.",
+                "1. Preparing clean datasets, engineering meaningful features, and handling noisy labels and class imbalance.",
+                "2. Using proper train/validation/test splits to prevent data leakage, control overfitting, and tune hyperparameters.",
+                "3. Evaluating classifiers fairly using accuracy, precision, recall, Macro F1-score, and confusion matrices.",
             ],
         ),
         (
@@ -232,8 +232,8 @@ def build_pptx(out_path: Path) -> Path:
             EMERALD,
             EMERALD_SOFT,
             [
-                "1. Practical, hands-on approach bridging classroom ML theory with real end-to-end implementation.",
-                "2. Strong emphasis on dataset quality, honest validation metrics, and diagnosing real-world errors.",
+                "1. Clear, structured coverage of Machine Learning Fundamentals bridging core theory with real problem solving.",
+                "2. Strong emphasis on data quality, unbiased validation splits, and interpreting evaluation metrics correctly.",
                 "3. Continuous encouragement and constructive guidance from our respected instructor, Dr. Rao Muhammad Adeel Nawab.",
             ],
         ),
@@ -242,9 +242,9 @@ def build_pptx(out_path: Path) -> Path:
             AMBER,
             AMBER_SOFT,
             [
-                "1. Share anonymized top projects from past batches as reference benchmarks.",
-                "2. Include one dedicated lab on debugging cloud deployment, API tunneling, and large dataset hosting.",
-                "3. Hold a brief mid-project progress review to verify dataset labeling quality and baseline setup early.",
+                "1. Share anonymized top MLF semester projects from past batches as reference benchmarks.",
+                "2. Include one brief orientation session on moving from core MLF concepts to end-to-end project implementation.",
+                "3. Hold a short mid-project progress review to verify dataset framing and baseline metrics early.",
             ],
         ),
     ]
@@ -423,25 +423,25 @@ def build_pdf(out_path: Path) -> Path:
     c.drawString(0.78 * inch, H - 1.2 * inch, "Course Feedback")
     _draw_wrapped(
         0.78 * inch, H - 1.48 * inch, 11.7 * inch,
-        "Overall, this course was a transformative hands-on journey that built my confidence to engineer complete, scientifically grounded AI systems from data acquisition to live cloud deployment. Jazak Allah Khair.",
+        "Overall, the Machine Learning Fundamentals (MLF) course gave me a solid foundation in core ML principles and built my confidence to design and evaluate a complete end-to-end project. Jazak Allah Khair.",
         size=11.5, color="#0F172A", leading=16,
     )
 
     cols = [
         ("What I Learned", "#1D4ED8", "#EFF6FF", [
-            "1. Processing multi-spectral Sentinel-2 imagery and enforcing spatial-block splits to prevent geospatial leakage.",
-            "2. Training a Vision Transformer from scratch, engineering spectral index channels, and tuning class weights & TTA.",
-            "3. Deploying a decoupled Colab GPU + FastAPI backend connected live to Streamlit Cloud & Hugging Face Hub.",
+            "1. Preparing clean datasets, engineering meaningful features, and handling noisy labels and class imbalance.",
+            "2. Using proper train/validation/test splits to prevent data leakage, control overfitting, and tune hyperparameters.",
+            "3. Evaluating classifiers fairly using accuracy, precision, recall, Macro F1-score, and confusion matrices.",
         ]),
         ("Strengths of Course", "#059669", "#ECFDF5", [
-            "1. Practical, hands-on approach bridging classroom ML theory with real end-to-end implementation.",
-            "2. Strong emphasis on dataset quality, honest validation metrics, and diagnosing real-world errors.",
+            "1. Clear, structured coverage of Machine Learning Fundamentals bridging core theory with real problem solving.",
+            "2. Strong emphasis on data quality, unbiased validation splits, and interpreting evaluation metrics correctly.",
             "3. Continuous encouragement and constructive guidance from our respected instructor, Dr. Rao Muhammad Adeel Nawab.",
         ]),
         ("Humble Suggestions for Improvement", "#B45309", "#FFFBEB", [
-            "1. Share anonymized top projects from past batches as reference benchmarks.",
-            "2. Include one dedicated lab on debugging cloud deployment, API tunneling, and large dataset hosting.",
-            "3. Hold a brief mid-project progress review to verify dataset labeling quality and baseline setup early.",
+            "1. Share anonymized top MLF semester projects from past batches as reference benchmarks.",
+            "2. Include one brief orientation session on moving from core MLF concepts to end-to-end project implementation.",
+            "3. Hold a short mid-project progress review to verify dataset framing and baseline metrics early.",
         ]),
     ]
     cx = 0.55 * inch
