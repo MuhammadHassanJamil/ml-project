@@ -129,7 +129,7 @@ def build_pptx(out_path: Path) -> Path:
     _add_rect(s1, 2.35, 3.85, 0.12, 2.55, EMERALD, rounded=False)
 
     meta_rows = [
-        ("Presented by", "Muhammad Hassan Jamil"),
+        ("Presented by", "Muhammad Hassan Jamil (FA24-BSE-178)"),
         ("Instructor", "Dr. Rao Muhammad Adeel Nawab"),
         ("Department", "Department of Computer Science, COMSATS University Islamabad, Lahore Campus"),
         ("Tech Stack", "PyTorch • Hugging Face ViT • FastAPI • Google Earth Engine / ESA WorldCover • Streamlit"),
@@ -323,7 +323,7 @@ def build_pdf(out_path: Path) -> Path:
     c.rect(2.35 * inch, 1.1 * inch, 0.12 * inch, 2.55 * inch, fill=1, stroke=0)
 
     rows = [
-        ("Presented by:", "Muhammad Hassan Jamil"),
+        ("Presented by:", "Muhammad Hassan Jamil (FA24-BSE-178)"),
         ("Instructor:", "Dr. Rao Muhammad Adeel Nawab"),
         ("Department:", "Department of Computer Science, COMSATS University Islamabad, Lahore Campus"),
         ("Tech Stack:", "PyTorch | Hugging Face ViT | FastAPI | GEE & ESA WorldCover | Streamlit"),
