@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import os
+import time
 from typing import Any, Optional
 
 import folium
@@ -45,7 +46,11 @@ HF_BACKEND_DISCOVERY_URL = (
 
 def _fetch_colab_published_url() -> Optional[str]:
     try:
-        r = requests.get(HF_BACKEND_DISCOVERY_URL, timeout=5)
+        r = requests.get(
+            f"{HF_BACKEND_DISCOVERY_URL}?t={int(time.time())}",
+            headers={"Cache-Control": "no-cache"},
+            timeout=5,
+        )
         if r.status_code == 200:
             url = str(r.json().get("backend_url", "")).strip().rstrip("/")
             if url.startswith("http"):
