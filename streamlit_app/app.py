@@ -81,6 +81,12 @@ if "last_data_version" not in st.session_state:
     st.session_state.last_data_version = None
 if "last_clicked" not in st.session_state:
     st.session_state.last_clicked = None
+if "last_cmp_clicked" not in st.session_state:
+    st.session_state.last_cmp_clicked = None
+if "last_pri_clicked" not in st.session_state:
+    st.session_state.last_pri_clicked = None
+if "last_chosen_preset" not in st.session_state:
+    st.session_state.last_chosen_preset = "Select sample location (optional)..."
 
 
 @st.cache_data(ttl=60, show_spinner=False)
@@ -395,6 +401,7 @@ elif page == "Map Explorer":
 
     compare_mode = st.checkbox("Side-by-Side Before / After Comparison")
     compare_year = None
+    new_pt: Optional[tuple[float, float]] = None
     if compare_mode:
         compare_year = st.selectbox(
             "Baseline Comparison Year",
@@ -403,18 +410,18 @@ elif page == "Map Explorer":
         )
         m_col1, m_col2 = st.columns(2)
         with m_col1:
-            st.caption(f"Baseline Year: {compare_year}")
-            st_folium(
+            st.caption(f"Baseline Year: {compare_year} (click either map to inspect)")
+            map_cmp_out = st_folium(
                 _build_map(compare_year),
                 height=500,
                 use_container_width=True,
                 key="map_cmp",
                 feature_group_to_add=fg_pin,
-                returned_objects=[],
+                returned_objects=["last_clicked"],
             )
         with m_col2:
-            st.caption(f"Primary Year: {sel_year}")
-            map_out = st_folium(
+            st.caption(f"Primary Year: {sel_year} (click either map to inspect)")
+            map_pri_out = st_folium(
                 _build_map(sel_year),
                 height=500,
                 use_container_width=True,
@@ -422,6 +429,18 @@ elif page == "Map Explorer":
                 feature_group_to_add=fg_pin,
                 returned_objects=["last_clicked"],
             )
+        cmp_click = map_cmp_out.get("last_clicked") if map_cmp_out else None
+        pri_click = map_pri_out.get("last_clicked") if map_pri_out else None
+        if cmp_click:
+            pt_c = (cmp_click["lat"], cmp_click["lng"])
+            if pt_c != st.session_state.last_cmp_clicked:
+                st.session_state.last_cmp_clicked = pt_c
+                new_pt = pt_c
+        if pri_click:
+            pt_p = (pri_click["lat"], pri_click["lng"])
+            if pt_p != st.session_state.last_pri_clicked:
+                st.session_state.last_pri_clicked = pt_p
+                new_pt = pt_p
     else:
         map_out = st_folium(
             _build_map(sel_year),
@@ -431,13 +450,43 @@ elif page == "Map Explorer":
             feature_group_to_add=fg_pin,
             returned_objects=["last_clicked"],
         )
+        if map_out and map_out.get("last_clicked"):
+            pt_s = (map_out["last_clicked"]["lat"], map_out["last_clicked"]["lng"])
+            if pt_s != st.session_state.last_clicked:
+                new_pt = pt_s
 
-    if map_out and map_out.get("last_clicked"):
-        pt = (map_out["last_clicked"]["lat"], map_out["last_clicked"]["lng"])
-        if pt != st.session_state.last_clicked:
-            st.session_state.last_clicked = pt
+    if new_pt and new_pt != st.session_state.last_clicked:
+        st.session_state.last_clicked = new_pt
+        st.rerun()
 
     st.markdown("### 🛰️ Point Satellite Imagery & Classification Inspector")
+    preset_col, lat_col, lon_col, btn_col = st.columns([3, 1.5, 1.5, 1.5])
+    presets = {
+        "Select sample location (optional)...": None,
+        "South-West Expansion (Bahria / Raiwind Rd)": (31.368, 74.185),
+        "DHA Phase 6–8 (South-East)": (31.465, 74.455),
+        "Central Lahore (Gulberg / Model Town)": (31.505, 74.345),
+        "Ravi Riverfront": (31.595, 74.295),
+    }
+    with preset_col:
+        chosen_preset = st.selectbox("Quick Sample Location", list(presets.keys()), label_visibility="collapsed")
+    cur_lat = st.session_state.last_clicked[0] if st.session_state.last_clicked else 31.465
+    cur_lon = st.session_state.last_clicked[1] if st.session_state.last_clicked else 74.345
+    with lat_col:
+        manual_lat = st.number_input("Lat", value=float(round(cur_lat, 5)), format="%.5f", label_visibility="collapsed")
+    with lon_col:
+        manual_lon = st.number_input("Lon", value=float(round(cur_lon, 5)), format="%.5f", label_visibility="collapsed")
+    with btn_col:
+        if st.button("Inspect Point", use_container_width=True):
+            target = (manual_lat, manual_lon)
+            if target != st.session_state.last_clicked:
+                st.session_state.last_clicked = target
+                st.rerun()
+    if chosen_preset != st.session_state.last_chosen_preset:
+        st.session_state.last_chosen_preset = chosen_preset
+        if presets.get(chosen_preset):
+            st.session_state.last_clicked = presets[chosen_preset]
+            st.rerun()
     if st.session_state.last_clicked:
         clat, clon = st.session_state.last_clicked
         with st.spinner("Fetching Sentinel-2 true-color RGB crop from backend..."):
