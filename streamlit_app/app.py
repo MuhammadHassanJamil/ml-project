@@ -110,6 +110,23 @@ def cached_inspect(base_url: str, path: str) -> Any:
     return r.json()
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def cached_overlay_data_url(base_url: str, image_path: str, data_version: str) -> str:
+    """Fetch overlay PNG server-side with retries so browser <img> tags bypass tunnel limits."""
+    url = f"{base_url}{image_path}?v={data_version}"
+    headers = {"User-Agent": "LandWatch-Streamlit/1.0", "X-Pinggy-No-Screen": "true"}
+    for _ in range(3):
+        try:
+            r = requests.get(url, headers=headers, timeout=25)
+            if r.status_code == 200 and r.content.startswith(b"\x89PNG"):
+                b64 = base64.b64encode(r.content).decode("ascii")
+                return f"data:image/png;base64,{b64}"
+        except Exception:
+            pass
+        time.sleep(0.4)
+    return url
+
+
 def api_get(path: str, data_version: str = "0", timeout: int = 25) -> Any:
     if data_version != "uncached":
         return cached_get(st.session_state.backend_url, path, data_version)
@@ -123,6 +140,7 @@ def api_post(path: str, json_body: Optional[dict[str, Any]] = None, timeout: int
     r.raise_for_status()
     cached_get.clear()
     cached_status.clear()
+    cached_overlay_data_url.clear()
     return r.json()
 
 
@@ -146,6 +164,7 @@ with st.sidebar:
         cached_get.clear()
         cached_status.clear()
         cached_inspect.clear()
+        cached_overlay_data_url.clear()
         st.rerun()
 
     if st.button("Detect Latest Colab URL", use_container_width=True):
@@ -156,6 +175,7 @@ with st.sidebar:
             cached_get.clear()
             cached_status.clear()
             cached_inspect.clear()
+            cached_overlay_data_url.clear()
             st.rerun()
         else:
             st.warning("No published Colab URL found yet.")
@@ -348,7 +368,7 @@ elif page == "Map Explorer":
         try:
             ov = api_get(f"/api/layers/landcover/{target_year}?study_area_id={city_id}", data_ver)
             folium.raster_layers.ImageOverlay(
-                image=f"{st.session_state.backend_url}{ov['image_url']}?v={data_ver}",
+                image=cached_overlay_data_url(st.session_state.backend_url, ov["image_url"], data_ver),
                 bounds=ov["bounds"],
                 opacity=opacity,
                 name=f"Land-Cover {target_year}",
@@ -363,7 +383,7 @@ elif page == "Map Explorer":
                     data_ver,
                 )
                 folium.raster_layers.ImageOverlay(
-                    image=f"{st.session_state.backend_url}{cov['image_url']}?v={data_ver}",
+                    image=cached_overlay_data_url(st.session_state.backend_url, cov["image_url"], data_ver),
                     bounds=cov["bounds"],
                     opacity=0.85,
                     name="Change Layer",
